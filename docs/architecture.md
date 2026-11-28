@@ -25,3 +25,16 @@ local-only defaults are used for Compose.
 Authentication, authorization, institutional boundaries, assignments,
 submissions, AI orchestration, voice, and grade workflows are not implemented
 in Phase 0. No frontend code connects directly to the database.
+
+The proposed target design is documented in the
+[system architecture](architecture/system-architecture.md),
+[component design](architecture/component-design.md),
+[database design](database/database-design.md),
+[API design](api/api-design.md), [security architecture](security/security-architecture.md),
+and [deployment architecture](architecture/deployment-architecture.md).
+These documents are proposals requiring approval for future phases; see the
+[decision register](architecture/architecture-decisions.md). The current
+[security audit](security/security-audit.md),
+[threat model](security/threat-model.md), and
+[production-readiness status](architecture/production-readiness.md) document
+gaps in the Phase 0 implementation.

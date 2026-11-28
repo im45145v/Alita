@@ -187,15 +187,15 @@ step; AI services cannot call that action.
 Each phase is an independent approval and acceptance gate. Do not start a later
 phase merely because it appears in this target sequence.
 
-| Phase | Scope | Depends on |
-|---|---|---|
-| 0 | Repository and development foundation (present in repository) | — |
-| 1 | Authentication, authorization, tenant isolation, and audit foundation | Approved security and database design |
-| 2 | Institution and configurable academic organization | Phase 1 |
-| 3 | Assignments, immutable rubric versions, source controls, submissions, secure uploads | Phases 1–2 |
-| 4 | Document extraction, project profile, chunking, embeddings, filtered retrieval | Phases 1–3 |
-| 5 | Interview blueprint, state machine, realtime voice integration, simulated tests | Phases 1–4 |
-| Future approval | Evaluation, faculty review, official approval, release, reporting | Phases 1–5 |
+| Phase           | Scope                                                                                | Depends on                            |
+| --------------- | ------------------------------------------------------------------------------------ | ------------------------------------- |
+| 0               | Repository and development foundation (present in repository)                        | —                                     |
+| 1               | Authentication, authorization, tenant isolation, and audit foundation                | Approved security and database design |
+| 2               | Institution and configurable academic organization                                   | Phase 1                               |
+| 3               | Assignments, immutable rubric versions, source controls, submissions, secure uploads | Phases 1–2                            |
+| 4               | Document extraction, project profile, chunking, embeddings, filtered retrieval       | Phases 1–3                            |
+| 5               | Interview blueprint, state machine, realtime voice integration, simulated tests      | Phases 1–4                            |
+| Future approval | Evaluation, faculty review, official approval, release, reporting                    | Phases 1–5                            |
 
 ```mermaid
 flowchart LR

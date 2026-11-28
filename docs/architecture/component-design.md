@@ -5,15 +5,15 @@
 
 ## Repository and deployable boundaries
 
-| Path / deployable | Responsibility | Must not own |
-|---|---|---|
-| `apps/web` | React/TypeScript user interface, accessible navigation, client-side input feedback, API client | Authorization decisions, secrets, direct DB/object-store access, official grade calculation |
-| `apps/api` | FastAPI modular monolith; public API, identity/session orchestration, authorization, domain transactions, audit, provider adapters | Realtime media processing loops, unvalidated AI decisions, browser trust |
-| `packages/shared` | Versioned TypeScript request/response/event contracts for web clients | Source of backend authorization truth |
-| `workers/voice-agent` | Separately deployable LiveKit agent; authorized audio session, turn handling, constrained follow-up requests, event delivery | Tenant selection, role grants, grading, source retrieval without API authorization |
-| Document worker (future process) | Isolated extraction/OCR/chunk/embed jobs using assignment-specific source policy | Direct browser access, broad cross-tenant search |
-| PostgreSQL | Transactional state, RLS-protected tenant records, pgvector, append-only business/security audit records | Public access |
-| S3-compatible object store | Private source, submission, and generated artifact bytes | Authorization policy or public bucket access |
+| Path / deployable                | Responsibility                                                                                                                     | Must not own                                                                                |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `apps/web`                       | React/TypeScript user interface, accessible navigation, client-side input feedback, API client                                     | Authorization decisions, secrets, direct DB/object-store access, official grade calculation |
+| `apps/api`                       | FastAPI modular monolith; public API, identity/session orchestration, authorization, domain transactions, audit, provider adapters | Realtime media processing loops, unvalidated AI decisions, browser trust                    |
+| `packages/shared`                | Versioned TypeScript request/response/event contracts for web clients                                                              | Source of backend authorization truth                                                       |
+| `workers/voice-agent`            | Separately deployable LiveKit agent; authorized audio session, turn handling, constrained follow-up requests, event delivery       | Tenant selection, role grants, grading, source retrieval without API authorization          |
+| Document worker (future process) | Isolated extraction/OCR/chunk/embed jobs using assignment-specific source policy                                                   | Direct browser access, broad cross-tenant search                                            |
+| PostgreSQL                       | Transactional state, RLS-protected tenant records, pgvector, append-only business/security audit records                           | Public access                                                                               |
+| S3-compatible object store       | Private source, submission, and generated artifact bytes                                                                           | Authorization policy or public bucket access                                                |
 
 ## Backend module boundaries
 
@@ -21,21 +21,21 @@ Organize the FastAPI application by domain. Modules expose application
 services; routes are thin adapters. Cross-module dependencies use explicit
 interfaces and validated IDs, not direct imports of private repositories.
 
-| Module | Owns | Calls / events |
-|---|---|---|
-| `identity` | Users, external identities, sessions, invitations, institution memberships | OIDC adapter; audit |
-| `authorization` | Permission catalog, roles, scoped assignments, resource grants, policy evaluator | Identity context; tenant context |
-| `institutions` | Institution configuration, configurable organization units, departments and memberships | Authorization |
-| `academics` | Programmes, courses, batches, terms, faculty/student affiliations and enrolment | Institutions |
-| `assignments` | Assignment settings, audience, lifecycle, source policy | Rubric, submissions |
-| `rubrics` | Rubric definitions, criteria, weight validation, immutable versions | Assignments; audit |
-| `submissions` | Upload intents, scanning status, versions, finalization and ownership | Object storage; malware adapter |
-| `documents` | Extraction jobs, normalized structures, chunks, project profile and provenance | Object storage; OCR/embedding adapters |
-| `knowledge` | Policy-constrained retrieval and citation mapping | Documents; pgvector |
-| `interviews` | Blueprint, planned questions, state transitions, memory, events and evidence | Knowledge, LiveKit and voice worker |
-| `evaluation` (future phase) | Evidence-to-rubric recommendations and validation | Rubrics, interviews; faculty review |
-| `audit` | Security and academic audit records, redacted event schema | All modules |
-| `integrations` | OIDC, email, storage, OCR, AI, malware, LiveKit provider adapters | Domain application services |
+| Module                      | Owns                                                                                    | Calls / events                         |
+| --------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------- |
+| `identity`                  | Users, external identities, sessions, invitations, institution memberships              | OIDC adapter; audit                    |
+| `authorization`             | Permission catalog, roles, scoped assignments, resource grants, policy evaluator        | Identity context; tenant context       |
+| `institutions`              | Institution configuration, configurable organization units, departments and memberships | Authorization                          |
+| `academics`                 | Programmes, courses, batches, terms, faculty/student affiliations and enrolment         | Institutions                           |
+| `assignments`               | Assignment settings, audience, lifecycle, source policy                                 | Rubric, submissions                    |
+| `rubrics`                   | Rubric definitions, criteria, weight validation, immutable versions                     | Assignments; audit                     |
+| `submissions`               | Upload intents, scanning status, versions, finalization and ownership                   | Object storage; malware adapter        |
+| `documents`                 | Extraction jobs, normalized structures, chunks, project profile and provenance          | Object storage; OCR/embedding adapters |
+| `knowledge`                 | Policy-constrained retrieval and citation mapping                                       | Documents; pgvector                    |
+| `interviews`                | Blueprint, planned questions, state transitions, memory, events and evidence            | Knowledge, LiveKit and voice worker    |
+| `evaluation` (future phase) | Evidence-to-rubric recommendations and validation                                       | Rubrics, interviews; faculty review    |
+| `audit`                     | Security and academic audit records, redacted event schema                              | All modules                            |
+| `integrations`              | OIDC, email, storage, OCR, AI, malware, LiveKit provider adapters                       | Domain application services            |
 
 Package/module names are illustrative. Keep the existing repository's clean
 boundaries small; do not introduce a microservice for every module.

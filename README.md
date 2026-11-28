@@ -32,7 +32,8 @@ docker compose exec api alembic -c alembic.ini upgrade head
 ```
 
 Stop the services with `docker compose down`. Add `-v` only when you intend to
-delete the local PostgreSQL data volume.
+delete the local PostgreSQL data volume and the disposable frontend dependency
+cache.
 
 ## Local quality checks
 
@@ -61,5 +62,15 @@ outside Compose and for database configuration.
 ## Project documentation
 
 - [Architecture overview](docs/architecture.md)
+- [System architecture](docs/architecture/system-architecture.md)
+- [Architecture decisions](docs/architecture/architecture-decisions.md)
+- [Component design](docs/architecture/component-design.md)
+- [Database design](docs/database/database-design.md)
+- [API design](docs/api/api-design.md)
+- [Security architecture](docs/security/security-architecture.md)
+- [Deployment architecture](docs/architecture/deployment-architecture.md)
+- [Security audit](docs/security/security-audit.md)
+- [Threat model](docs/security/threat-model.md)
+- [Production readiness](docs/architecture/production-readiness.md)
 - [Development workflow](docs/development.md)
 - [Architecture decision records](docs/adr/)

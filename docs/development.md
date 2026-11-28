@@ -22,8 +22,8 @@ docker compose exec api alembic -c alembic.ini upgrade head
 The `.env` values are for local development only. Do not use the example
 database password in any shared or deployed environment.
 
-To stop the stack, run `docker compose down`. The `postgres_data` volume is
-preserved; `docker compose down -v` deletes it.
+To stop the stack, run `docker compose down`. The `postgres_data` volume is preserved; `docker compose down -v` deletes it
+and the disposable frontend dependency cache.
 
 ## Tests and checks
 

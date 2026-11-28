@@ -4,11 +4,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
-COPY pyproject.toml ./
-COPY src ./src
-COPY alembic.ini ./
-COPY alembic ./alembic
+RUN groupadd --system --gid 10001 alita \
+    && useradd --system --uid 10001 --gid alita --no-create-home alita
+COPY --chown=10001:10001 pyproject.toml ./
+COPY --chown=10001:10001 src ./src
+COPY --chown=10001:10001 alembic.ini ./
+COPY --chown=10001:10001 alembic ./alembic
 RUN python -m pip install --no-cache-dir '.[dev]'
 
 EXPOSE 8000
-CMD ["uvicorn", "alita.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+USER 10001:10001
+CMD ["uvicorn", "alita.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--no-access-log"]

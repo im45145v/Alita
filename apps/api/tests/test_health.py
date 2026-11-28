@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
@@ -40,6 +41,7 @@ def test_liveness_does_not_require_database(
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "database": None}
+    UUID(response.headers["X-Request-ID"])
 
 
 def test_readiness_verifies_database_connection(
