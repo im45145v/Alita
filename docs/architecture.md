@@ -1,0 +1,27 @@
+# Architecture overview
+
+Phase 0 establishes a small, single-repository foundation:
+
+- `apps/web`: React and TypeScript browser application, built with Vite.
+- `apps/api`: FastAPI application with Pydantic response schemas and a
+  SQLAlchemy database connection.
+- `packages/shared`: TypeScript contracts shared by frontend packages.
+- `workers/voice-agent`: reserved boundary for a future LiveKit worker; no
+  worker code or voice dependencies are included yet.
+- `infrastructure`: local infrastructure notes; Docker Compose is at the
+  repository root.
+- `docs/adr`: records the initial architecture decisions.
+
+The API is a modular monolith. PostgreSQL 16 is the system database; its image
+includes pgvector and the initial Alembic migration enables the extension.
+Redis and object storage are intentionally deferred until a confirmed workflow
+requires them.
+
+The `/health/live` endpoint reports that the API process is responsive.
+`/health/ready` also executes a database query, so it only reports ready when
+PostgreSQL is reachable. Configuration is read from environment variables;
+local-only defaults are used for Compose.
+
+Authentication, authorization, institutional boundaries, assignments,
+submissions, AI orchestration, voice, and grade workflows are not implemented
+in Phase 0. No frontend code connects directly to the database.

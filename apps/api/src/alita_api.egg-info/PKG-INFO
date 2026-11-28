@@ -1,0 +1,15 @@
+Metadata-Version: 2.4
+Name: alita-api
+Version: 0.1.0
+Summary: ALITA academic assessment platform API
+Requires-Python: >=3.12
+Requires-Dist: alembic==1.20.1
+Requires-Dist: fastapi==0.165.0
+Requires-Dist: psycopg[binary]==3.3.9
+Requires-Dist: sqlalchemy==2.1.9
+Requires-Dist: uvicorn==0.55.0
+Provides-Extra: dev
+Requires-Dist: httpx==0.29.0; extra == "dev"
+Requires-Dist: mypy==2.4.1; extra == "dev"
+Requires-Dist: pytest==9.2.0; extra == "dev"
+Requires-Dist: ruff==0.17.6; extra == "dev"
