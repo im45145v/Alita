@@ -204,9 +204,29 @@ def run(base: str, out: Path, chrome: str | None) -> None:
 
         # Faculty reviews evidence, overrides one criterion and releases.
         login(page, base, "Prof. Ananya Rao")
+        # Daily job: the review queue, then jump straight to a flagged answer.
+        page.get_by_role("link", name="Review queue").first.click()
+        expect(page.get_by_role("heading", name="Review queue")).to_be_visible()
+        row = page.get_by_test_id("queue-row").filter(has_text="Aarav Sharma").filter(
+            has_text=title
+        )
+        expect(row).to_be_visible()
+        shot(page, out, "20-review-queue")
+        row.locator("a.reason-link", has_text="answer #").first.click()
+        expect(page.get_by_test_id("flag-nav")).to_be_visible()
+        page.get_by_role("button", name="2×").click()
+        page.wait_for_function(
+            "() => { const v = document.querySelector('.hl video');"
+            " return v && v.playbackRate === 2; }",
+            timeout=20000,
+        )
+        page.wait_for_timeout(1500)
+        shot(page, out, "21-review-jump-to-flag", full=False)
+        page.get_by_role("button", name="1×").click()
+        page.locator("nav").get_by_role("link", name="Assessments").click()
         page.get_by_role("link", name=title).click()
         shot(page, out, "09-faculty-roster")
-        page.get_by_role("link", name="Review").first.click()
+        page.get_by_role("link", name="Review", exact=True).first.click()
         expect(page.get_by_text("AI recommendation, not a grade.")).to_be_visible()
         shot(page, out, "10-faculty-review")
         # Faculty plays the recording next to the transcript and evidence.
