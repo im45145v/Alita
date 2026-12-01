@@ -36,6 +36,9 @@ class AssignmentCreate(BaseModel):
     due_at: datetime | None = None
     viva_required: bool = True
     viva_question_count: int = Field(default=6, ge=3, le=12)
+    # "video_or_typed" (default): typed fallback allowed but flagged.
+    # "video_only": typed answers are refused for this assessment.
+    viva_mode: Literal["video_or_typed", "video_only"] = "video_or_typed"
     template_code: str | None = "mba_term_project"
     criteria: list[CriterionBody] | None = Field(default=None, max_length=12)
 
@@ -181,6 +184,7 @@ def create_assignment(
         due_at=body.due_at,
         viva_required=body.viva_required,
         viva_question_count=body.viva_question_count,
+        settings={"viva_mode": body.viva_mode},
         status="draft",
     )
     db.add(assignment)

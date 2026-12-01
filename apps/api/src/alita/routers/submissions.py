@@ -350,6 +350,8 @@ class AnswerBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = Field(min_length=1, max_length=6000)
     fallback_reason: str = Field(default="not given", max_length=200)
+    # The question being answered; stale or racing submissions are refused.
+    question_sequence: int | None = None
 
 
 @router.post("/submissions/{submission_id}/interview")
@@ -379,13 +381,28 @@ def answer(
     principal: CurrentPrincipal,
     db: DbSession,
 ) -> dict[str, Any]:
-    interview = db.get(Interview, interview_id)
+    interview = services.lock_interview(db, interview_id)
     if (
         interview is None
         or interview.institution_id != principal.institution_id
         or interview.student_id != principal.user_id
     ):
         raise not_found()
+    from alita.routers.viva_media import viva_mode
+
+    if viva_mode(db, interview) == "video_only":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This assessment requires recorded video answers. If your camera "
+            "or microphone cannot work, contact your faculty.",
+        )
+    question = services.open_question(db, interview)
+    if body.question_sequence is not None and (
+        question is None or question.sequence != body.question_sequence
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This question is no longer open; reload the viva"
+        )
     services.answer_interview(
         db,
         principal,

@@ -41,6 +41,18 @@ function Meter({ level }: { level: number }) {
   );
 }
 
+/** The per-question random code the student says aloud at the start of the
+ * recording. A clip recorded before the question appeared cannot contain it. */
+export function CheckCode({ code }: { code: string | null }) {
+  if (!code) return null;
+  return (
+    <div className="check-code" data-testid="check-code">
+      Start your answer by saying your check code:{" "}
+      <strong>{code.split("").join(" ")}</strong>
+    </div>
+  );
+}
+
 export default function VideoViva({ submissionId }: { submissionId: string }) {
   const { data: sub } = useApi<SubmissionDetail>(
     `/submissions/${submissionId}`,
@@ -311,7 +323,11 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
     try {
       setInterview(
         await api<Interview>(`/interviews/${interview.id}/answers`, {
-          body: { content: typed, fallback_reason: reason },
+          body: {
+            content: typed,
+            fallback_reason: reason,
+            question_sequence: interview.open_question?.sequence,
+          },
         }),
       );
       setTyped("");
@@ -336,7 +352,15 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
       : "No speech-to-text available — use the typed option";
   const limit = caps?.max_answer_seconds ?? 180;
 
-  const typedFallback = !done && (
+  const code = interview.open_question?.check_code ?? null;
+  const spokenCode = code ? code.split("").join(" ") : "";
+  const videoOnly = sub?.assignment.viva_mode === "video_only";
+  const typedFallback = done ? null : videoOnly ? (
+    <p className="muted fallback" data-testid="video-only-note">
+      This assessment requires recorded video answers. If your camera or
+      microphone cannot work, contact your faculty before continuing.
+    </p>
+  ) : (
     <details
       className="fallback"
       open={fallbackOpen}
@@ -574,6 +598,7 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
                 <p className="vv-q-text" data-testid="viva-question">
                   {question.content}
                 </p>
+                <CheckCode code={code} />
                 {voiceOn && voiceLabel && (
                   <small className="muted">Read aloud by {voiceLabel}</small>
                 )}
@@ -658,6 +683,11 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
               ) : (
                 <span className="selfview-tag">Self-view · not recording</span>
               )}
+              {phase === "recording" && code ? (
+                <span className="code-badge" data-testid="code-badge">
+                  Say: {spokenCode}
+                </span>
+              ) : null}
             </div>
             <Meter level={level} />
             <div className="engine-note">

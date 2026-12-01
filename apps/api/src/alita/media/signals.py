@@ -26,6 +26,9 @@ WINDOW_S = 0.03
 MIN_SPEECH_SECONDS = 1.0
 FACE_SAMPLE_EVERY_S = 1.0
 MAX_FACE_SAMPLES = 240
+# Mean absolute change (0-255 grey levels, 64x48 thumbnails) between frames
+# sampled ~1 s apart. Real webcams sit well above 1.0 from noise + movement.
+STATIC_FRAME_CHANGE = 0.4
 
 
 def _has(module: str) -> bool:
@@ -43,6 +46,8 @@ def analyse_recording(path: Path) -> dict[str, Any]:
         "face_visible_ratio": None,
         "frames_sampled": 0,
         "multiple_faces_frames": 0,
+        "motion_checked": False,
+        "median_frame_change": None,
     }
     if not (_has("av") and _has("numpy")):
         out["note"] = "PyAV/numpy not installed; recording not analysed"
@@ -110,8 +115,12 @@ def _faces(path: Path, out: dict[str, Any]) -> None:
     )
     if cascade.empty():
         return
+    import numpy as np
+
     sampled = with_face = multi = 0
     next_t = 0.0
+    prev: Any = None
+    changes: list[float] = []
     with av.open(str(path)) as container:
         if not container.streams.video:
             return
@@ -125,6 +134,10 @@ def _faces(path: Path, out: dict[str, Any]) -> None:
             if w > 480:
                 scale = 480 / w
                 gray = cv2.resize(gray, (480, int(h * scale)))
+            small = cv2.resize(gray, (64, 48)).astype("float32")
+            if prev is not None:
+                changes.append(float(np.abs(small - prev).mean()))
+            prev = small
             gray = cv2.equalizeHist(gray)
             faces = cascade.detectMultiScale(
                 gray, scaleFactor=1.1, minNeighbors=6, minSize=(48, 48)
@@ -141,6 +154,9 @@ def _faces(path: Path, out: dict[str, Any]) -> None:
         out["frames_sampled"] = sampled
         out["face_visible_ratio"] = round(with_face / sampled, 2)
         out["multiple_faces_frames"] = multi
+    if len(changes) >= 2:
+        out["motion_checked"] = True
+        out["median_frame_change"] = round(float(np.median(changes)), 3)
 
 
 def media_flags(
@@ -161,4 +177,9 @@ def media_flags(
             flags.append("face_not_visible")
     if signals.get("has_video") is False:
         flags.append("no_video_track")
+    # A live camera never produces pixel-identical frames for seconds on end
+    # (sensor noise alone moves the mean). A still photo or frozen feed does.
+    if signals.get("motion_checked") and signals.get("median_frame_change") is not None:
+        if float(signals["median_frame_change"]) < STATIC_FRAME_CHANGE:
+            flags.append("video_static")
     return flags

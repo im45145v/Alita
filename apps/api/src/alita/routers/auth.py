@@ -19,6 +19,8 @@ router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 _FAILURES: dict[str, deque[float]] = defaultdict(deque)
 _WINDOW_SECONDS = 15 * 60
 _MAX_FAILURES = 8
+# Per-account cap across all IPs (stops distributed guessing of one account).
+_MAX_ACCOUNT_FAILURES = 20
 
 
 class LoginRequest(BaseModel):
@@ -27,12 +29,12 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
-def _throttled(key: str) -> bool:
+def _throttled(key: str, limit: int = _MAX_FAILURES) -> bool:
     window = _FAILURES[key]
     cutoff = time.monotonic() - _WINDOW_SECONDS
     while window and window[0] < cutoff:
         window.popleft()
-    return len(window) >= _MAX_FAILURES
+    return len(window) >= limit
 
 
 def me_payload(principal: CurrentPrincipal, db: DbSession) -> dict[str, Any]:
@@ -70,7 +72,8 @@ def login(
     email = body.email.strip().lower()
     client = request.client.host if request.client else "unknown"
     key = f"{email}|{client}"
-    if _throttled(key):
+    account_key = f"account|{email}"
+    if _throttled(key) or _throttled(account_key, _MAX_ACCOUNT_FAILURES):
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Try again later."
         )
@@ -88,6 +91,7 @@ def login(
     )
     if user is None or not valid or user.status != "active" or membership is None:
         _FAILURES[key].append(time.monotonic())
+        _FAILURES[account_key].append(time.monotonic())
         audit.record(
             db,
             institution_id=None,

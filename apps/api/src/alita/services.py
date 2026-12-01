@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -18,7 +19,13 @@ from alita.ai.heuristic import ChunkIn, CriterionIn, TurnIn
 from alita.ai.provider import AIEngine
 from alita.ai.templates import TEMPLATES
 from alita.deps import Principal, not_found
-from alita.extraction import ExtractionError, build_chunks, extract_segments, suffix_of
+from alita.extraction import (
+    ExtractionError,
+    build_chunks,
+    extract_segments,
+    hidden_text_chars,
+    suffix_of,
+)
 from alita.models import (
     Assignment,
     CriterionRecommendation,
@@ -39,6 +46,7 @@ from alita.models import (
 )
 from alita.permissions import Perm
 from alita.storage import ObjectStore
+from alita.viva_checks import new_check_code
 
 Viewer = Literal["student", "faculty", "admin"]
 
@@ -385,9 +393,13 @@ def ingest_submission(
     db.flush()
 
     chunk_rows = version_chunks(db, version)
-    version.project_profile = engine.build_profile(
+    profile = engine.build_profile(
         [ChunkIn(str(c.id), c.locator, c.text) for c in chunk_rows]
     )
+    profile["hidden_text_chars"] = sum(
+        hidden_text_chars(f.filename, f.data) for f, _, _ in parsed
+    )
+    version.project_profile = profile
     audit.record(
         db,
         institution_id=principal.institution_id,
@@ -471,7 +483,10 @@ def run_evaluation(
         total_recommended=outcome["total"],
         max_total=outcome["max_total"],
         summary=outcome["summary"],
-        integrity={**outcome["integrity"], "viva": outcome["viva"]},
+        integrity=_with_extra_flags(
+            {**outcome["integrity"], "viva": outcome["viva"]},
+            cohort_flags(db, submission, version) + attempt_flags(db, submission),
+        ),
     )
     db.add(run)
     db.flush()
@@ -603,6 +618,7 @@ def start_or_resume_interview(
         plan, [], interview.max_questions, version.project_profile
     )
     assert question is not None
+    question["check_code"] = new_check_code()
     _append_turn(db, interview, "examiner", question.pop("text"), question)
     submission.status = "viva_in_progress"
     audit.record(
@@ -713,6 +729,7 @@ def answer_interview(
         version.project_profile,
     )
     if nxt is not None:
+        nxt["check_code"] = new_check_code()
         _append_turn(db, interview, "examiner", nxt.pop("text"), nxt)
         return interview
 
@@ -797,3 +814,142 @@ def bump_no_speech_retry(interview: Interview, question_sequence: int) -> int:
     media["no_speech_retries"] = retries
     interview.media = media
     return count
+
+
+# ---------------------------------------------------------------------------
+# cross-submission and attempt signals (faculty-only, never change marks)
+
+SHINGLE = 8
+SIMILAR_MEDIUM = 0.3
+SIMILAR_HIGH = 0.6
+_SEVERITY = {"low": 0, "medium": 1, "high": 2}
+
+
+def _shingles(text: str) -> set[int]:
+    toks = re.findall(r"[a-z0-9]+", text.lower())
+    return {
+        hash(" ".join(toks[i : i + SHINGLE])) for i in range(len(toks) - SHINGLE + 1)
+    }
+
+
+def _with_extra_flags(
+    integrity: dict[str, Any], extra: list[dict[str, str]]
+) -> dict[str, Any]:
+    if not extra:
+        return integrity
+    flags = [*integrity.get("flags", []), *extra]
+    worst = max((_SEVERITY.get(f["severity"], 0) for f in flags), default=0)
+    risk = ["low", "medium", "high"][max(worst, _SEVERITY[integrity["risk"]])]
+    return {**integrity, "flags": flags, "risk": risk}
+
+
+def cohort_flags(
+    db: Session, submission: Submission, version: SubmissionVersion
+) -> list[dict[str, str]]:
+    """Overlap with classmates' current submissions in the same assessment."""
+    mine_docs = list(
+        db.scalars(select(Document).where(Document.submission_version_id == version.id))
+    )
+    mine_text = "\n".join(d.extracted_text or "" for d in mine_docs)
+    mine = _shingles(mine_text)
+    my_hashes = {d.sha256 for d in mine_docs}
+    flags: list[dict[str, str]] = []
+    others = db.scalars(
+        select(Submission).where(
+            Submission.assignment_id == submission.assignment_id,
+            Submission.institution_id == submission.institution_id,
+            Submission.id != submission.id,
+        )
+    ).all()
+    for other in others[:300]:
+        ov = db.scalar(
+            select(SubmissionVersion).where(
+                SubmissionVersion.submission_id == other.id,
+                SubmissionVersion.version == other.current_version,
+            )
+        )
+        if ov is None:
+            continue
+        docs = list(
+            db.scalars(select(Document).where(Document.submission_version_id == ov.id))
+        )
+        name = display_name(db, other.student_id)
+        if my_hashes & {d.sha256 for d in docs}:
+            flags.append(
+                {
+                    "code": "identical_file",
+                    "severity": "high",
+                    "message": f"An uploaded file is byte-for-byte identical to "
+                    f"{name}'s submission.",
+                }
+            )
+            continue
+        theirs = _shingles("\n".join(d.extracted_text or "" for d in docs))
+        if not mine or not theirs:
+            continue
+        overlap = len(mine & theirs) / min(len(mine), len(theirs))
+        if overlap >= SIMILAR_MEDIUM:
+            flags.append(
+                {
+                    "code": "similar_to_classmate",
+                    "severity": "high" if overlap >= SIMILAR_HIGH else "medium",
+                    "message": f"{round(overlap * 100)}% of 8-word passages also "
+                    f"appear in {name}'s submission for this assessment.",
+                }
+            )
+    return flags
+
+
+def attempt_flags(db: Session, submission: Submission) -> list[dict[str, str]]:
+    """Resubmitting resets the viva; record that earlier questions were seen."""
+    seen = 0
+    for old in db.scalars(
+        select(Interview).where(
+            Interview.submission_id == submission.id,
+            Interview.state == "superseded",
+        )
+    ):
+        if any(t.speaker == "examiner" for t in interview_turns(db, old.id)):
+            seen += 1
+    if not seen:
+        return []
+    return [
+        {
+            "code": "viva_restarted",
+            "severity": "medium",
+            "message": f"The student resubmitted after seeing questions in {seen} "
+            "earlier viva attempt(s); the earlier attempt(s) are kept for review.",
+        }
+    ]
+
+
+def lock_interview(db: Session, interview_id: uuid.UUID) -> Interview | None:
+    """Row lock (PostgreSQL) so two uploads can't both answer one question."""
+    return db.get(Interview, interview_id, with_for_update=True)
+
+
+def recording_seen_before(db: Session, interview: Interview, sha256: str) -> bool:
+    """Exact same bytes already uploaded for any answer in this assessment."""
+    submission = db.get(Submission, interview.submission_id)
+    if submission is None:
+        return False
+    interview_ids = list(
+        db.scalars(
+            select(Interview.id)
+            .join(Submission, Submission.id == Interview.submission_id)
+            .where(
+                Submission.assignment_id == submission.assignment_id,
+                Submission.institution_id == interview.institution_id,
+            )
+        )
+    )
+    for turn in db.scalars(
+        select(InterviewTurn).where(
+            InterviewTurn.interview_id.in_(interview_ids),
+            InterviewTurn.speaker == "student",
+        )
+    ):
+        media = (turn.meta or {}).get("media") or {}
+        if media.get("upload_sha256") == sha256:
+            return True
+    return False

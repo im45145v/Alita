@@ -65,6 +65,20 @@ GENERIC_PHRASES = [
     "a wide range of",
 ]
 
+# Text addressed to an automated grader rather than a human reader.
+INJECTION_RX = re.compile(
+    r"ignore (?:all |any )?(?:the )?(?:previous|prior|above) (?:instructions|prompts?)"
+    r"|disregard (?:the |all )?(?:rubric|instructions)"
+    r"|(?:award|give|assign) (?:this|the|me)?\s*(?:submission|report|project)?\s*"
+    r"(?:full|maximum|max|100%?|top) (?:marks|score|grade)"
+    r"|you are (?:an? )?(?:ai|language model|grader|evaluator)"
+    r"|system prompt|as an ai (?:grader|evaluator)|\bai grader\b|\bllm\b.*\bscore\b",
+    re.I,
+)
+# A sentence naming this many frameworks/methods is a list, not an application.
+LIST_NAMES = 4
+MIN_APPLIED_WORDS = 8
+
 FRAMEWORKS: dict[str, list[str]] = {
     "SWOT": [r"\bswot\b"],
     "Porter's Five Forces": [r"five forces", r"porter'?s? (?:5|five)"],
@@ -274,6 +288,44 @@ def _match_lexicon(text: str, lexicon: dict[str, list[str]]) -> list[str]:
     ]
 
 
+def _names_in(sentence: str, lexicon: dict[str, list[str]]) -> int:
+    low = sentence.lower()
+    return sum(1 for pats in lexicon.values() if any(re.search(p, low) for p in pats))
+
+
+def _applied(sentence: str, lexicon: dict[str, list[str]]) -> bool:
+    """Credit a framework only where it is used in a real sentence.
+
+    Keyword-stuffed lists ("SWOT, PESTEL, Porter, BCG, Ansoff…") and bare
+    headings earn nothing; see ``keyword_lists`` in the profile.
+    """
+    return (
+        len(sentence.split()) >= MIN_APPLIED_WORDS
+        and _names_in(sentence, {**FRAMEWORKS, **METHODS}) < LIST_NAMES
+    )
+
+
+def blank_keyword_lists(chunks: list[ChunkIn]) -> list[ChunkIn]:
+    """Blank out keyword-list sentences (same length, so offsets still match)
+    so they add nothing to keyword-density scoring."""
+    lex = {**FRAMEWORKS, **METHODS}
+    out = []
+    for c in chunks:
+        text = c.text
+        for s in sentences(c.text):
+            if _names_in(s, lex) >= LIST_NAMES:
+                text = text.replace(s, " " * len(s))
+        out.append(ChunkIn(c.id, c.locator, text) if text != c.text else c)
+    return out
+
+
+def keyword_lists(chunks: list[ChunkIn]) -> list[str]:
+    lex = {**FRAMEWORKS, **METHODS}
+    return [
+        s for c in chunks for s in sentences(c.text) if _names_in(s, lex) >= LIST_NAMES
+    ]
+
+
 def _lexicon_evidence(
     chunks: list[ChunkIn], lexicon: dict[str, list[str]]
 ) -> list[dict[str, Any]]:
@@ -282,7 +334,9 @@ def _lexicon_evidence(
         for chunk in chunks:
             hit = None
             for sentence in sentences(chunk.text):
-                if any(re.search(p, sentence.lower()) for p in patterns):
+                if any(re.search(p, sentence.lower()) for p in patterns) and _applied(
+                    sentence, lexicon
+                ):
                     hit = sentence
                     break
             if hit:
@@ -348,6 +402,10 @@ def build_profile(chunks: list[ChunkIn]) -> dict[str, Any]:
         "has_conclusion": bool(re.search(r"\bconclusions?\b", lower)),
         "key_terms": key_terms,
         "generic_phrases": generic_hits,
+        "keyword_lists": [shorten(x, 200) for x in keyword_lists(chunks)[:5]],
+        "injection_phrases": sorted(
+            {m.group(0).lower()[:80] for m in INJECTION_RX.finditer(full)}
+        )[:5],
         "numbers_count": len(SIGNIFICANT_NUMBER_RX.findall(full)),
         "avg_sentence_words": round(word_count / max(1, len(sentences(full))), 1),
     }
@@ -861,6 +919,7 @@ def evaluate(
     viva_required: bool,
 ) -> dict[str, Any]:
     turns = turns or []
+    chunks = blank_keyword_lists(chunks)
     viva = summarise_viva(turns)
     has_viva = viva.get("answers", 0) > 0
     short = profile["word_count"] < 400
@@ -1010,6 +1069,38 @@ def assess_integrity(
                 + "). Not proof of misconduct.",
             }
         )
+    injected = profile.get("injection_phrases") or []
+    if injected:
+        flags.append(
+            {
+                "code": "instruction_text",
+                "severity": "medium",
+                "message": "The submission contains text addressed to an automated "
+                "grader ("
+                + ", ".join(f"“{x}”" for x in injected[:3])
+                + "). ALITA ignores it; worth a look.",
+            }
+        )
+    lists = profile.get("keyword_lists") or []
+    if lists:
+        flags.append(
+            {
+                "code": "keyword_lists",
+                "severity": "low",
+                "message": f"{len(lists)} sentence(s) list 4+ frameworks/methods "
+                "without applying them; listed names earned no credit.",
+            }
+        )
+    hidden = int(profile.get("hidden_text_chars") or 0)
+    if hidden:
+        flags.append(
+            {
+                "code": "hidden_text",
+                "severity": "medium",
+                "message": f"{hidden} characters of hidden, white or near-invisible "
+                "text were found in the document and excluded from evaluation.",
+            }
+        )
     if profile["word_count"] < 400:
         flags.append(
             {
@@ -1083,6 +1174,35 @@ def assess_integrity(
                     "not identity verification). Watch the recording.",
                 }
             )
+        measured = {
+            "check_code_not_heard": (
+                "medium",
+                "The spoken check code shown with the question was not heard in "
+                "{n} answer(s). Pre-recorded or replayed clips cannot know the "
+                "code; an honest student may simply have forgotten. Watch the clip.",
+            ),
+            "video_static": (
+                "high",
+                "The video barely changed between frames in {n} answer(s) "
+                "(a still image or frozen feed, not a live camera).",
+            ),
+            "long_delay_before_answer": (
+                "low",
+                "{n} answer(s) were recorded more than 10 minutes after the "
+                "question was shown (time to prepare or consult).",
+            ),
+            "transcript_from_browser": (
+                "low",
+                "{n} transcript(s) came from the browser, not the server's "
+                "speech-to-text, so the text was not verified against the audio.",
+            ),
+        }
+        for code, (sev, msg) in measured.items():
+            n = int(fc.get(code, 0))
+            if n:
+                flags.append(
+                    {"code": code, "severity": sev, "message": msg.format(n=n)}
+                )
         typed = int(fc.get("typed_fallback", 0))
         if typed:
             flags.append(

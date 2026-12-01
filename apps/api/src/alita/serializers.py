@@ -85,6 +85,7 @@ def assignment(db: Session, a: Assignment) -> dict[str, Any]:
         "due_at": iso(a.due_at),
         "viva_required": a.viva_required,
         "viva_question_count": a.viva_question_count,
+        "viva_mode": (a.settings or {}).get("viva_mode", "video_or_typed"),
         "created_at": iso(a.created_at),
         "published_at": iso(a.published_at),
         "course": course(db, unit) if unit else None,
@@ -147,6 +148,17 @@ def turns_for(
     return out
 
 
+def _open_question(i: Interview, rows: list[InterviewTurn]) -> dict[str, Any] | None:
+    if i.state != "in_progress" or not rows or rows[-1].speaker != "examiner":
+        return None
+    last = rows[-1]
+    return {
+        "sequence": last.sequence,
+        "check_code": (last.meta or {}).get("check_code"),
+        "opened_at": iso(last.created_at),
+    }
+
+
 def _interview_media(media: dict[str, Any], staff: bool) -> dict[str, Any]:
     checks = media.get("device_checks") or []
     out: dict[str, Any] = {
@@ -174,6 +186,7 @@ def interview(db: Session, i: Interview, include_analysis: bool) -> dict[str, An
         "summary": i.summary if include_analysis else None,
         "plan": i.plan if include_analysis else None,
         "media": _interview_media(i.media or {}, include_analysis),
+        "open_question": _open_question(i, rows),
         "turns": turns_for(rows, include_analysis),
     }
 

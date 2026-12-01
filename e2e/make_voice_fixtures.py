@@ -34,9 +34,15 @@ def main() -> None:
     args = parser.parse_args()
     voice = PiperVoice.load(args.voice)
     OUT.mkdir(exist_ok=True)
-    for name, text in [("intro", INTRO)] + [
-        (f"answer_{i}", a) for i, a in enumerate(ANSWERS)
-    ]:
+    # Each viva question shows a random 3-digit check code (digits 2-9) that
+    # must be said at the start of the answer; the run plays "check code"
+    # followed by the three digit clips.
+    digits = {"2": "two", "3": "three", "4": "four", "5": "five", "6": "six"}
+    digits |= {"7": "seven", "8": "eight", "9": "nine"}
+    clips = [("intro", INTRO), ("check_code", "Check code.")]
+    clips += [(f"digit_{d}", f"{w}.") for d, w in digits.items()]
+    clips += [(f"answer_{i}", a) for i, a in enumerate(ANSWERS)]
+    for name, text in clips:
         path = OUT / f"{name}.wav"
         with wave.open(str(path), "wb") as wav:
             voice.synthesize_wav(speakable(text), wav)

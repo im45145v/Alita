@@ -15,6 +15,7 @@ src/alita/seed.py
 src/alita/serializers.py
 src/alita/services.py
 src/alita/storage.py
+src/alita/viva_checks.py
 src/alita/ai/__init__.py
 src/alita/ai/heuristic.py
 src/alita/ai/provider.py
@@ -23,6 +24,7 @@ src/alita/demo/__init__.py
 src/alita/demo/samples.py
 src/alita/media/__init__.py
 src/alita/media/fetch_models.py
+src/alita/media/probe.py
 src/alita/media/remux.py
 src/alita/media/signals.py
 src/alita/media/stt.py
@@ -39,6 +41,7 @@ src/alita_api.egg-info/dependency_links.txt
 src/alita_api.egg-info/requires.txt
 src/alita_api.egg-info/top_level.txt
 tests/test_auth.py
+tests/test_cheats.py
 tests/test_engine.py
 tests/test_flow.py
 tests/test_health.py

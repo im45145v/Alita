@@ -49,6 +49,7 @@ def fake_stt() -> Iterator[FakeSTT]:
 
 
 VIDEO = make_webm()
+_variant = iter(range(1, 10_000))
 
 
 def _start(login: Any) -> tuple[TestClient, TestClient, dict[str, Any]]:
@@ -72,11 +73,17 @@ def _check(student: TestClient, interview_id: str, consent: bool = True) -> Any:
     )
 
 
-def _answer(student: TestClient, interview: dict[str, Any], **form: str) -> Any:
+def _answer(
+    student: TestClient,
+    interview: dict[str, Any],
+    video: bytes | None = None,
+    **form: str,
+) -> Any:
     open_q = interview["turns"][-1]["sequence"]
+    blob = video if video is not None else make_webm(variant=next(_variant))
     return student.post(
         f"/api/v1/interviews/{interview['id']}/video-answers",
-        files={"video": ("answer.webm", VIDEO, "video/webm")},
+        files={"video": ("answer.webm", blob, "video/webm")},
         data={"question_sequence": str(open_q), "duration_ms": "2000", **form},
     )
 
@@ -148,7 +155,7 @@ def test_video_viva_end_to_end(
     assert "storage_key" not in turn["meta"]["media"]
     assert turn["meta"]["media"]["stt"]["segments"]
     stored = turn["meta"]["media"]
-    assert stored["upload_sha256"] == hashlib.sha256(VIDEO).hexdigest()
+    assert len(stored["upload_sha256"]) == 64
     first_url = turn["media"]["recording_url"]
     assert (
         stored["sha256"] == hashlib.sha256(faculty.get(first_url).content).hexdigest()

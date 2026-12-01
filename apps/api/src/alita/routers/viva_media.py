@@ -10,6 +10,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, s
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.exc import IntegrityError
 
 from alita import audit, serializers, services
 from alita.ai.provider import get_engine as get_ai
@@ -17,11 +18,19 @@ from alita.config import settings
 from alita.deps import CurrentPrincipal, DbSession, Principal, not_found
 from alita.media import stt as stt_mod
 from alita.media import tts as tts_mod
+from alita.media.probe import ProbeError, probe
 from alita.media.remux import remux_webm
 from alita.media.signals import analyse_recording, media_flags
-from alita.models import Interview, InterviewTurn
+from alita.models import Assignment, Interview, InterviewTurn, Submission
 from alita.permissions import Perm
 from alita.storage import get_store
+from alita.viva_checks import (
+    CLOCK_TOLERANCE_SECONDS,
+    LONG_DELAY_SECONDS,
+    aware,
+    code_heard,
+    strip_code,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["video-viva"])
 
@@ -36,9 +45,13 @@ def _rid(request: Request) -> str | None:
 
 
 def _own_interview(
-    db: DbSession, principal: Principal, interview_id: uuid.UUID
+    db: DbSession, principal: Principal, interview_id: uuid.UUID, lock: bool = False
 ) -> Interview:
-    interview = db.get(Interview, interview_id)
+    interview = (
+        services.lock_interview(db, interview_id)
+        if lock
+        else db.get(Interview, interview_id)
+    )
     if (
         interview is None
         or interview.institution_id != principal.institution_id
@@ -69,6 +82,39 @@ def _turn(db: DbSession, interview: Interview, sequence: int) -> InterviewTurn:
         if t.sequence == sequence:
             return t
     raise not_found()
+
+
+def _reject(
+    db: DbSession,
+    principal: Principal,
+    interview: Interview,
+    request: Request,
+    code: int,
+    reason: str,
+    message: str,
+) -> HTTPException:
+    audit.record(
+        db,
+        institution_id=principal.institution_id,
+        actor_id=principal.user_id,
+        action="interview.recording_rejected",
+        target_type="interview",
+        target_id=interview.id,
+        request_id=_rid(request),
+        details={"reason": reason},
+    )
+    db.commit()
+    return HTTPException(code, message)
+
+
+def viva_mode(db: DbSession, interview: Interview) -> str:
+    submission = db.get(Submission, interview.submission_id)
+    assignment = db.get(Assignment, submission.assignment_id) if submission else None
+    return str(
+        ((assignment.settings or {}) if assignment else {}).get(
+            "viva_mode", "video_or_typed"
+        )
+    )
 
 
 @router.get("/media/capabilities")
@@ -127,7 +173,7 @@ async def video_answer(
     client_transcript: Annotated[str, Form(max_length=8000)] = "",
     client_stt: Annotated[str, Form(max_length=60)] = "",
 ) -> dict[str, Any]:
-    interview = _own_interview(db, principal, interview_id)
+    interview = _own_interview(db, principal, interview_id, lock=True)
     question = services.open_question(db, interview)
     if question is None or question.sequence != question_sequence:
         raise HTTPException(
@@ -154,9 +200,69 @@ async def video_answer(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "Recording is empty; try again"
         )
 
+    upload_sha = hashlib.sha256(data).hexdigest()
+    if services.recording_seen_before(db, interview, upload_sha):
+        raise _reject(
+            db,
+            principal,
+            interview,
+            request,
+            422,
+            "duplicate_recording",
+            "This exact recording was already submitted. Record a new answer.",
+        )
     store = get_store()
     key = store.put(interview.institution_id, data, SUFFIX.get(content_type, ".webm"))
     path = store.path(key)
+
+    # Never trust the browser: probe the actual bytes.
+    try:
+        probed = await run_in_threadpool(probe, path)
+    except ProbeError as exc:
+        store.delete(key)
+        raise _reject(
+            db, principal, interview, request, 415, "probe_failed", str(exc)
+        ) from exc
+    duration = probed.duration_s
+    opened_at = aware(question.created_at)
+    elapsed = (services.now() - opened_at).total_seconds()
+    if duration is not None:
+        if duration < 1.0:
+            store.delete(key)
+            raise _reject(
+                db,
+                principal,
+                interview,
+                request,
+                422,
+                "too_short",
+                "Recording is shorter than one second; record your answer again.",
+            )
+        if duration > settings.max_answer_seconds + 5:
+            store.delete(key)
+            raise _reject(
+                db,
+                principal,
+                interview,
+                request,
+                422,
+                "too_long",
+                f"Answers are limited to {settings.max_answer_seconds} seconds.",
+            )
+        if duration > elapsed + CLOCK_TOLERANCE_SECONDS:
+            # Physically impossible for a recording made after the question
+            # appeared: this is a pre-recorded or edited clip.
+            store.delete(key)
+            raise _reject(
+                db,
+                principal,
+                interview,
+                request,
+                422,
+                "longer_than_window",
+                "This recording is longer than the time since the question was "
+                "shown. Record your answer live in the viva.",
+            )
     remuxed = False
     if key.endswith(".webm"):
         remuxed = await run_in_threadpool(remux_webm, path)
@@ -186,6 +292,19 @@ async def video_answer(
 
     words = len(text.split())
     flags = media_flags(signals, words)
+    code = str(question.meta.get("check_code") or "")
+    heard: bool | None = None
+    if code and stt_info["where"] == "server-local":
+        heard = code_heard(code, text)
+        if not heard and "no_speech_detected" not in flags:
+            flags.append("check_code_not_heard")
+    if stt_info["where"] == "browser":
+        flags.append("transcript_from_browser")
+    raw_text = text
+    text = strip_code(code, text) if heard else text
+    delay = round(elapsed - (duration or duration_ms / 1000), 1)
+    if delay > LONG_DELAY_SECONDS:
+        flags.append("long_delay_before_answer")
     if "no_speech_detected" in flags:
         tries = services.bump_no_speech_retry(interview, question.sequence)
         audit.record(
@@ -213,18 +332,32 @@ async def video_answer(
         "storage_key": key,
         "content_type": content_type,
         "size_bytes": path.stat().st_size,
-        "upload_sha256": hashlib.sha256(data).hexdigest(),
+        "upload_sha256": upload_sha,
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         "remuxed_for_playback": remuxed,
-        "client_duration_ms": duration_ms,
-        "stt": stt_info,
+        "client_duration_ms": duration_ms,  # browser-reported, not trusted
+        "probe": probed.as_dict(),
+        "duration_s": duration,
+        "question_opened_at": opened_at.isoformat(),
+        "seconds_since_question": round(elapsed, 1),
+        "answer_delay_s": delay,
+        "check_code": code or None,
+        "check_code_heard": heard,
+        "stt": {**stt_info, "raw_text": raw_text[:8000]},
         "signals": signals,
         "flags": flags,
     }
-    services.answer_interview(
-        db, principal, interview, text, get_ai(), _rid(request), media=media
-    )
-    db.commit()
+    try:
+        services.answer_interview(
+            db, principal, interview, text, get_ai(), _rid(request), media=media
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        store.delete(key)
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This question was already answered"
+        ) from exc
     return serializers.interview(db, interview, include_analysis=False)
 
 

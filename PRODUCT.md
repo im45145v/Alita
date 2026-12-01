@@ -88,7 +88,7 @@ extraction, a project profile, evidence-cited evaluation, an **adaptive
 recorded video viva** (device check, consent, self-view, recording indicator,
 time cap, local speech-to-text and examiner voice, re-record prompt on
 silence, labelled typed fallback), faculty playback beside transcript and
-evidence, measured integrity signals, faculty override and release, student
+evidence, measured integrity signals, server-side anti-cheat checks (per-question spoken check code, question-window timing, container probe, replay and copy detection, optional video-only mode; see `docs/security/cheat-threat-model.md`), faculty override and release, student
 result view, admin analytics and audit trail, demo seed, and API, video viva,
 isolation, engine and real-browser happy-path tests.
 

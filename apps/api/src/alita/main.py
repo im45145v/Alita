@@ -57,6 +57,13 @@ async def log_request(
         response.headers["X-Request-ID"] = request_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        if request.url.path.startswith("/api/"):
+            # API responses are data, never documents: block script execution
+            # even if an uploaded file is opened directly in a tab.
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; media-src 'self'; frame-ancestors 'none'; sandbox"
+            )
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response

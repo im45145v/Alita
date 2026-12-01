@@ -9,14 +9,23 @@ HAS_AV = all(importlib.util.find_spec(m) for m in ("av", "numpy"))
 HAS_CV = HAS_AV and importlib.util.find_spec("cv2") is not None
 
 
-def make_webm(seconds: float = 2.0, face: bool = False, tone: bool = True) -> bytes:
+def make_webm(
+    seconds: float = 2.0,
+    face: bool = False,
+    tone: bool = True,
+    variant: int = 0,
+    static: bool = False,
+    audio: bool = True,
+) -> bytes:
+    """Synthetic answer clip. Frames carry sensor-like noise unless ``static``
+    (a still photo); ``variant`` makes each clip's bytes unique."""
     if not HAS_AV:
-        # Opaque blob; analysis degrades to "not analysed" without PyAV.
-        return b"\x1a\x45\xdf\xa3" + b"\x00" * 4096
+        # EBML signature + opaque body; without PyAV only the signature is checked.
+        return b"\x1a\x45\xdf\xa3" + bytes([variant % 256]) * 4096
     import av
     import numpy as np
 
-    img = np.full((240, 320, 3), 90, np.uint8)
+    img = np.full((240, 320, 3), 90 + variant % 60, np.uint8)
     if face:
         import cv2
 
@@ -35,13 +44,19 @@ def make_webm(seconds: float = 2.0, face: bool = False, tone: bool = True) -> by
     c = av.open(buf, "w", format="webm")
     vs = c.add_stream("libvpx", rate=10)
     vs.width, vs.height, vs.pix_fmt = 320, 240, "yuv420p"
-    aus = c.add_stream("libopus", rate=rate)
-    aus.layout = "mono"
+    aus = c.add_stream("libopus", rate=rate) if audio else None
+    if aus is not None:
+        aus.layout = "mono"
+    rng = np.random.default_rng(variant)
     for _ in range(int(seconds * 10)):
-        for p in vs.encode(av.VideoFrame.from_ndarray(img, format="rgb24")):
+        frame = img
+        if not static:
+            noise = rng.integers(-12, 13, img.shape, dtype=np.int16)
+            frame = np.clip(img.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+        for p in vs.encode(av.VideoFrame.from_ndarray(frame, format="rgb24")):
             c.mux(p)
     step = 960
-    for i in range(0, len(pcm) - step, step):
+    for i in range(0, len(pcm) - step, step) if aus is not None else []:
         f = av.AudioFrame.from_ndarray(
             pcm[i : i + step].reshape(1, -1), format="flt", layout="mono"
         )
@@ -51,7 +66,8 @@ def make_webm(seconds: float = 2.0, face: bool = False, tone: bool = True) -> by
             c.mux(p)
     for p in vs.encode():
         c.mux(p)
-    for p in aus.encode():
-        c.mux(p)
+    if aus is not None:
+        for p in aus.encode():
+            c.mux(p)
     c.close()
     return buf.getvalue()

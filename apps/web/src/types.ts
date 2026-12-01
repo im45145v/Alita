@@ -53,6 +53,7 @@ export interface Assignment {
   due_at: string | null;
   viva_required: boolean;
   viva_question_count: number;
+  viva_mode?: "video_or_typed" | "video_only";
   course: Course | null;
   created_by: string;
   published_at: string | null;
@@ -171,6 +172,20 @@ export interface TurnMediaMeta {
   size_bytes?: number;
   sha256?: string;
   client_duration_ms?: number;
+  duration_s?: number | null;
+  probe?: {
+    verified: boolean;
+    container: string | null;
+    video_codec: string | null;
+    audio_codec: string | null;
+    duration_s: number | null;
+    width: number | null;
+    height: number | null;
+  };
+  seconds_since_question?: number;
+  answer_delay_s?: number;
+  check_code?: string | null;
+  check_code_heard?: boolean | null;
   fallback_reason?: string;
   note?: string;
   stt?: {
@@ -243,6 +258,11 @@ export interface Interview {
   completed_at: string | null;
   summary: Record<string, number | string | Record<string, number>> | null;
   media?: InterviewMedia;
+  open_question?: {
+    sequence: number;
+    check_code: string | null;
+    opened_at: string;
+  } | null;
   turns: Turn[];
 }
 

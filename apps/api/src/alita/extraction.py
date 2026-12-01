@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import re
 from dataclasses import dataclass
+from typing import Any
 
 _OOXML = "application/vnd.openxmlformats-officedocument"
 ALLOWED_TYPES: dict[str, str] = {
@@ -80,6 +81,47 @@ def _pdf(data: bytes) -> list[Segment]:
     return segments
 
 
+def _run_hidden(run: Any) -> bool:
+    """Hidden, white, or microscopic text a human reader cannot see."""
+    font = run.font
+    if font.hidden:
+        return True
+    if font.size is not None and font.size.pt < 2:
+        return True
+    color = font.color
+    try:
+        rgb = color.rgb if color is not None and color.type is not None else None
+    except (AttributeError, ValueError):
+        rgb = None
+    return rgb is not None and str(rgb).upper() in {"FFFFFF", "FEFEFE", "FDFDFD"}
+
+
+def _visible_text(paragraph: Any) -> tuple[str, int]:
+    visible: list[str] = []
+    hidden = 0
+    for run in paragraph.runs:
+        if _run_hidden(run):
+            hidden += len(run.text.strip())
+        else:
+            visible.append(run.text)
+    if not paragraph.runs:
+        return paragraph.text, 0
+    return "".join(visible), hidden
+
+
+def hidden_text_chars(filename: str, data: bytes) -> int:
+    """Characters excluded from evaluation because a reader can't see them."""
+    if suffix_of(filename) != ".docx":
+        return 0
+    try:
+        import docx
+
+        document = docx.Document(io.BytesIO(data))
+        return sum(_visible_text(p)[1] for p in document.paragraphs)
+    except Exception:
+        return 0
+
+
 def _docx(data: bytes) -> list[Segment]:
     import docx
 
@@ -94,7 +136,7 @@ def _docx(data: bytes) -> list[Segment]:
             buffer.clear()
 
     for paragraph in document.paragraphs:
-        text = paragraph.text.strip()
+        text = _visible_text(paragraph)[0].strip()
         if not text:
             continue
         style = (paragraph.style.name if paragraph.style is not None else "") or ""

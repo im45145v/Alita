@@ -26,6 +26,9 @@ export default function AssignmentNew() {
     return d.toISOString().slice(0, 10);
   });
   const [viva, setViva] = useState(true);
+  const [vivaMode, setVivaMode] = useState<"video_or_typed" | "video_only">(
+    "video_or_typed",
+  );
   const [questions, setQuestions] = useState(6);
   const [templateCode, setTemplateCode] = useState("mba_term_project");
   const [criteria, setCriteria] = useState<Criterion[]>([]);
@@ -64,6 +67,7 @@ export default function AssignmentNew() {
           due_at: due ? new Date(`${due}T23:59:00`).toISOString() : null,
           viva_required: viva,
           viva_question_count: questions,
+          viva_mode: vivaMode,
           template_code: templateCode,
           criteria: criteria.map((c) => ({
             key: c.key,
@@ -176,6 +180,24 @@ export default function AssignmentNew() {
                   value={questions}
                   onChange={(e) => setQuestions(Number(e.target.value))}
                 />
+              </label>
+            )}
+            {viva && (
+              <label>
+                Viva answer format
+                <select
+                  value={vivaMode}
+                  onChange={(e) =>
+                    setVivaMode(
+                      e.target.value as "video_or_typed" | "video_only",
+                    )
+                  }
+                >
+                  <option value="video_or_typed">
+                    Allowed if camera fails (flagged to you)
+                  </option>
+                  <option value="video_only">Not allowed: video only</option>
+                </select>
               </label>
             )}
           </div>

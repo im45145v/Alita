@@ -62,6 +62,10 @@ const MEDIA_FLAG_LABEL: Record<string, string> = {
   face_not_visible: "face not visible",
   no_video_track: "no video track",
   typed_fallback: "typed, not recorded",
+  video_static: "picture barely changes (still image?)",
+  check_code_not_heard: "check code not heard",
+  long_delay_before_answer: "long gap before answering",
+  transcript_from_browser: "transcript from student's browser",
 };
 
 function secs(n: number): string {
@@ -102,8 +106,22 @@ function Playback({ turn }: { turn: Turn }) {
             {m.stt.model ? ` ${m.stt.model}` : ""} ({m.stt.where})
           </Badge>
         )}
-        {sig?.duration_s != null && (
-          <Badge tone="neutral">{secs(sig.duration_s)} long</Badge>
+        {(m?.duration_s ?? sig?.duration_s) != null && (
+          <Badge tone="neutral">
+            {secs((m?.duration_s ?? sig?.duration_s) as number)} long
+            {m?.probe?.verified ? " · server-checked" : ""}
+          </Badge>
+        )}
+        {m?.check_code && m.check_code_heard != null && (
+          <Badge tone={m.check_code_heard ? "good" : "warn"}>
+            check code {m.check_code.split("").join(" ")}{" "}
+            {m.check_code_heard ? "heard" : "not heard"}
+          </Badge>
+        )}
+        {m?.seconds_since_question != null && (
+          <Badge tone="neutral">
+            uploaded {secs(m.seconds_since_question)} after question shown
+          </Badge>
         )}
         {sig?.speech_seconds != null && (
           <Badge tone="neutral">

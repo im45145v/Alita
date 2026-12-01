@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import VideoViva from "./VideoViva";
+import VideoViva, { CheckCode } from "./VideoViva";
 
 const interview = {
   id: "i1",
@@ -88,5 +88,29 @@ describe("VideoViva", () => {
     await act(async () => enable?.click());
     expect(container.textContent).toContain("cannot record video here");
     expect(container.textContent).toContain("Type this answer instead");
+  });
+
+  it("shows the spoken check code for the open question", async () => {
+    await act(async () => root.render(<CheckCode code="472" />));
+    expect(container.textContent).toContain("saying your check code");
+    expect(container.querySelector("strong")?.textContent).toBe("4 7 2");
+  });
+
+  it("hides the typed fallback when faculty require video only", async () => {
+    vi.mocked(globalThis.fetch).mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/media/capabilities")) return respond(caps);
+      if (url.endsWith("/interview")) return respond(interview);
+      return respond({
+        assignment: { id: "a1", title: "Capstone", viva_mode: "video_only" },
+      });
+    });
+    await act(async () => root.render(<VideoViva submissionId="s1" />));
+    const enable = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Turn on camera"),
+    );
+    await act(async () => enable?.click());
+    expect(container.textContent).toContain("requires recorded video answers");
+    expect(container.textContent).not.toContain("Type this answer instead");
   });
 });

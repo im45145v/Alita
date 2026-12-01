@@ -86,7 +86,7 @@ def run(base: str, out: Path, chrome: str | None) -> None:
     out.mkdir(parents=True, exist_ok=True)
     title = "Capstone: Pricing strategy for a quick-commerce brand"
     with sync_playwright() as p:
-        missing = [n for n in ["intro", "answer_0"] if not (FIXTURES / f"{n}.wav").exists()]
+        missing = [n for n in ["intro", "check_code", "digit_2", "answer_0"] if not (FIXTURES / f"{n}.wav").exists()]
         if missing:
             sys.exit("Run e2e/make_voice_fixtures.py first (missing voice fixtures)")
         args = [
@@ -172,6 +172,10 @@ def run(base: str, out: Path, chrome: str | None) -> None:
             prompt = question.inner_text()
             page.get_by_role("button", name="● Record answer").click()
             expect(page.get_by_text("REC", exact=False).first).to_be_visible()
+            # Say the on-screen check code first, as the student is asked to.
+            code = page.get_by_test_id("check-code").locator("strong").inner_text()
+            for clip in ["check_code"] + [f"digit_{d}" for d in code.split()]:
+                page.wait_for_timeout(int(say(page, clip) * 1000) + 150)
             duration = say(page, f"answer_{i}")
             if i == 1:
                 page.wait_for_timeout(int(min(duration, 6) * 1000))
