@@ -24,6 +24,33 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-alita}:${POSTGRES_PASSWORD:-alita_local_dev}@db:5432/${POSTGRES_DB:-alita}
       WEB_ORIGINS: http://localhost:5173
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      STORAGE_DIR: /data/storage
+      # Offline deterministic engine by default: no network calls, no cost.
+      AI_PROVIDER: ${AI_PROVIDER:-heuristic}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_ALLOW_REMOTE: ${AI_ALLOW_REMOTE:-false}
+      SEED_DEMO: ${SEED_DEMO:-true}
+      # Video viva: free local engines only (faster-whisper STT, Piper voice).
+      # Models are fetched once from public Hugging Face repos into a volume.
+      MEDIA_FETCH_MODELS: ${MEDIA_FETCH_MODELS:-true}
+      MODEL_DIR: /data/models
+      STT_ENGINE: ${STT_ENGINE:-auto}
+      WHISPER_MODEL: ${WHISPER_MODEL:-base.en}
+      TTS_ENGINE: ${TTS_ENGINE:-auto}
+      PIPER_VOICE: ${PIPER_VOICE:-en_US-lessac-medium}
+      MAX_VIDEO_MB: ${MAX_VIDEO_MB:-150}
+      MAX_ANSWER_SECONDS: ${MAX_ANSWER_SECONDS:-180}
+      # Login throttling keys on the client address. The web proxy forwards it
+      # in X-Forwarded-For; trust that header only from the proxy. Here the API
+      # port is bound to 127.0.0.1 so only the local proxy can reach it. In
+      # production set this to your reverse proxy's address, never "*" on an
+      # exposed port.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-*}
+    command: ["sh", "/app/start.sh"]
+    volumes:
+      - api_storage:/data/storage
+      - api_models:/data/models
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -40,14 +67,15 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-      start_period: 10s
+      # First boot downloads ~210 MB of open models.
+      start_period: 300s
 
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
     environment:
-      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
+      API_PROXY_TARGET: http://api:8000
     ports:
       - "127.0.0.1:5173:5173"
     volumes:
@@ -72,4 +100,6 @@ services:
 
 volumes:
   postgres_data:
+  api_storage:
+  api_models:
   web_node_modules:

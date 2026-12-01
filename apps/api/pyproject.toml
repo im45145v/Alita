@@ -4,13 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "alita-api"
-version = "0.1.0"
+version = "0.2.0"
 description = "ALITA academic assessment platform API"
 requires-python = ">=3.12"
 dependencies = [
   "alembic==1.20.1",
   "fastapi==0.165.0",
   "psycopg[binary]==3.3.9",
+  "pypdf==7.2.0",
+  "python-docx==1.2.0",
+  "python-multipart==0.0.34",
+  "python-pptx==1.0.2",
   "sqlalchemy==2.1.9",
   "uvicorn==0.55.0",
 ]
@@ -21,6 +25,16 @@ dev = [
   "mypy==2.4.1",
   "pytest==9.2.0",
   "ruff==0.17.6",
+]
+
+# Optional, free, local media engines for the video viva (speech-to-text,
+# examiner voice, face-presence check). The API runs without them.
+media = [
+  "av>=12,<16",
+  "faster-whisper==1.2.1",
+  "numpy>=1.26",
+  "opencv-python-headless>=4.10,<5",
+  "piper-tts==1.8.0",
 ]
 
 [tool.setuptools.packages.find]
@@ -37,6 +51,14 @@ select = ["E", "F", "I", "UP", "B"]
 python_version = "3.12"
 strict = true
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+# Optional media libraries: typed as Any so CI (without them) and local
+# installs (with them) type-check identically.
+module = ["av", "av.*", "cv2", "cv2.*", "numpy", "numpy.*", "faster_whisper", "faster_whisper.*", "piper", "piper.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
+follow_untyped_imports = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

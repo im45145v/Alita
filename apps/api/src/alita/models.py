@@ -1,0 +1,449 @@
+"""ORM model for the ALITA MVP.
+
+Every tenant-owned row carries ``institution_id``; the API always derives it
+from the authenticated session, never from a request body.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+JsonType = JSON().with_variant(JSONB(), "postgresql")
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def _pk() -> Mapped[uuid.UUID]:
+    return mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+
+
+def _tenant() -> Mapped[uuid.UUID]:
+    return mapped_column(
+        Uuid, ForeignKey("institutions.id", ondelete="CASCADE"), index=True
+    )
+
+
+def _created() -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ---------------------------------------------------------------------------
+# Identity & tenancy
+
+
+class Institution(Base):
+    __tablename__ = "institutions"
+    id: Mapped[uuid.UUID] = _pk()
+    name: Mapped[str] = mapped_column(String(200))
+    slug: Mapped[str] = mapped_column(String(80), unique=True)
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    configuration: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    created_at: Mapped[datetime] = _created()
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[uuid.UUID] = _pk()
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    display_name: Mapped[str] = mapped_column(String(200))
+    password_hash: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    created_at: Mapped[datetime] = _created()
+
+
+class Membership(Base):
+    """A user's role inside one institution (role = permission bundle)."""
+
+    __tablename__ = "institution_memberships"
+    __table_args__ = (UniqueConstraint("institution_id", "user_id", "role_code"),)
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    role_code: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    external_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = _created()
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+    id: Mapped[uuid.UUID] = _pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    user_agent: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+
+class LoginAttempt(Base):
+    """Persisted login attempts for throttling (survives restarts, shared by
+    API workers). Pre-authentication, so not tenant-scoped; keyed by the
+    normalised email and client address. An admin unlock sets cleared_at."""
+
+    __tablename__ = "login_attempts"
+    id: Mapped[uuid.UUID] = _pk()
+    email: Mapped[str] = mapped_column(String(254), index=True)
+    client: Mapped[str] = mapped_column(String(64), index=True)
+    succeeded: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    cleared_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+# ---------------------------------------------------------------------------
+# Configurable academic organisation (programme / term / course / section)
+
+
+class OrgUnit(Base):
+    __tablename__ = "organization_units"
+    __table_args__ = (UniqueConstraint("institution_id", "kind", "code"),)
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("organization_units.id", ondelete="SET NULL"), nullable=True
+    )
+    kind: Mapped[str] = mapped_column(String(40))
+    code: Mapped[str] = mapped_column(String(60))
+    name: Mapped[str] = mapped_column(String(200))
+    attributes: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    created_at: Mapped[datetime] = _created()
+
+
+class UnitMembership(Base):
+    """Course staffing / enrolment. ``role`` is ``faculty`` or ``student``."""
+
+    __tablename__ = "unit_memberships"
+    __table_args__ = (UniqueConstraint("unit_id", "user_id", "role"),)
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    unit_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("organization_units.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(20))
+    created_at: Mapped[datetime] = _created()
+
+
+# ---------------------------------------------------------------------------
+# Assignments & immutable rubric versions
+
+
+class Assignment(Base):
+    __tablename__ = "assignments"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    course_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("organization_units.id"), index=True
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id"))
+    title: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(40))
+    brief: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    due_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    viva_required: Mapped[bool] = mapped_column(Boolean, default=True)
+    viva_question_count: Mapped[int] = mapped_column(Integer, default=6)
+    settings: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    created_at: Mapped[datetime] = _created()
+    published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class RubricVersion(Base):
+    __tablename__ = "rubric_versions"
+    __table_args__ = (UniqueConstraint("assignment_id", "version"),)
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    assignment_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("assignments.id", ondelete="CASCADE"), index=True
+    )
+    version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    template_code: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = _created()
+    published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class RubricCriterion(Base):
+    __tablename__ = "rubric_criteria"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    rubric_version_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("rubric_versions.id", ondelete="CASCADE"), index=True
+    )
+    ordinal: Mapped[int] = mapped_column(Integer)
+    key: Mapped[str] = mapped_column(String(60))
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    max_marks: Mapped[float] = mapped_column(Float)
+    evidence_source: Mapped[str] = mapped_column(String(20), default="document")
+    descriptors: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    signals: Mapped[list[str]] = mapped_column(JsonType, default=list)
+
+
+# ---------------------------------------------------------------------------
+# Submissions & documents
+
+
+class Submission(Base):
+    __tablename__ = "submissions"
+    __table_args__ = (UniqueConstraint("assignment_id", "student_id"),)
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    assignment_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("assignments.id", ondelete="CASCADE"), index=True
+    )
+    student_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(30), default="submitted")
+    current_version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class SubmissionVersion(Base):
+    __tablename__ = "submission_versions"
+    __table_args__ = (UniqueConstraint("submission_id", "version"),)
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    submission_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("submissions.id", ondelete="CASCADE"), index=True
+    )
+    version: Mapped[int] = mapped_column(Integer)
+    student_note: Mapped[str] = mapped_column(Text, default="")
+    project_profile: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    created_at: Mapped[datetime] = _created()
+    finalized_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class Document(Base):
+    __tablename__ = "documents"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    submission_version_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("submission_versions.id", ondelete="CASCADE"), index=True
+    )
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(120))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    storage_key: Mapped[str] = mapped_column(String(300))
+    processing_status: Mapped[str] = mapped_column(String(20), default="pending")
+    extraction_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    extracted_text: Mapped[str] = mapped_column(Text, default="")
+    word_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = _created()
+
+
+class DocumentChunk(Base):
+    __tablename__ = "document_chunks"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("documents.id", ondelete="CASCADE"), index=True
+    )
+    ordinal: Mapped[int] = mapped_column(Integer)
+    locator: Mapped[str] = mapped_column(String(120))
+    text: Mapped[str] = mapped_column(Text)
+    char_start: Mapped[int] = mapped_column(Integer)
+    char_end: Mapped[int] = mapped_column(Integer)
+
+
+# ---------------------------------------------------------------------------
+# Interview (viva) — append-only turn log
+
+
+class Interview(Base):
+    __tablename__ = "interviews"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    submission_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("submissions.id", ondelete="CASCADE"), index=True
+    )
+    student_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id"))
+    state: Mapped[str] = mapped_column(String(20), default="in_progress")
+    max_questions: Mapped[int] = mapped_column(Integer, default=6)
+    plan: Mapped[list[dict[str, Any]]] = mapped_column(JsonType, default=list)
+    summary: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    provider: Mapped[str] = mapped_column(String(60), default="heuristic")
+    # Video viva: device check, consent, per-question retry counters.
+    media: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    started_at: Mapped[datetime] = _created()
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class InterviewTurn(Base):
+    __tablename__ = "interview_turns"
+    __table_args__ = (UniqueConstraint("interview_id", "sequence"),)
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    interview_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("interviews.id", ondelete="CASCADE"), index=True
+    )
+    sequence: Mapped[int] = mapped_column(Integer)
+    speaker: Mapped[str] = mapped_column(String(20))
+    content: Mapped[str] = mapped_column(Text)
+    meta: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    created_at: Mapped[datetime] = _created()
+
+
+# ---------------------------------------------------------------------------
+# Evaluation: immutable AI recommendations, separate human decisions
+
+
+class EvaluationRun(Base):
+    __tablename__ = "evaluation_runs"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    submission_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("submissions.id", ondelete="CASCADE"), index=True
+    )
+    submission_version_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("submission_versions.id")
+    )
+    rubric_version_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("rubric_versions.id")
+    )
+    interview_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("interviews.id"), nullable=True
+    )
+    provider: Mapped[str] = mapped_column(String(60))
+    model: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(20), default="completed")
+    total_recommended: Mapped[float] = mapped_column(Float, default=0)
+    max_total: Mapped[float] = mapped_column(Float, default=0)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    integrity: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    created_at: Mapped[datetime] = _created()
+
+
+class CriterionRecommendation(Base):
+    __tablename__ = "criterion_recommendations"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    evaluation_run_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("evaluation_runs.id", ondelete="CASCADE"), index=True
+    )
+    criterion_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("rubric_criteria.id")
+    )
+    recommended_marks: Mapped[float] = mapped_column(Float)
+    max_marks: Mapped[float] = mapped_column(Float)
+    level: Mapped[str] = mapped_column(String(30))
+    confidence: Mapped[str] = mapped_column(String(20))
+    rationale: Mapped[str] = mapped_column(Text)
+    evidence: Mapped[list[dict[str, Any]]] = mapped_column(JsonType, default=list)
+
+
+class ScoreDecision(Base):
+    """Append-only faculty decision per criterion; latest row wins."""
+
+    __tablename__ = "score_decisions"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    submission_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("submissions.id", ondelete="CASCADE"), index=True
+    )
+    criterion_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("rubric_criteria.id")
+    )
+    evaluation_run_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("evaluation_runs.id")
+    )
+    reviewer_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id"))
+    ai_marks: Mapped[float] = mapped_column(Float)
+    final_marks: Mapped[float] = mapped_column(Float)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = _created()
+
+
+class Result(Base):
+    __tablename__ = "results"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    submission_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("submissions.id", ondelete="CASCADE"), unique=True
+    )
+    evaluation_run_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("evaluation_runs.id")
+    )
+    total_marks: Mapped[float] = mapped_column(Float)
+    max_marks: Mapped[float] = mapped_column(Float)
+    grade: Mapped[str] = mapped_column(String(10))
+    breakdown: Mapped[list[dict[str, Any]]] = mapped_column(JsonType, default=list)
+    feedback: Mapped[str] = mapped_column(Text, default="")
+    released_by: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id"))
+    released_at: Mapped[datetime] = _created()
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("institutions.id", ondelete="CASCADE"),
+        index=True,
+        nullable=True,
+    )
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id"), nullable=True
+    )
+    action: Mapped[str] = mapped_column(String(80))
+    target_type: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    target_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    outcome: Mapped[str] = mapped_column(String(20), default="success")
+    request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    details: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )

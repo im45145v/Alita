@@ -1,66 +1,174 @@
 # ALITA
 
-Adaptive Learning & Intelligent Teaching Assistant.
+Adaptive Learning & Intelligent Teaching Assistant: AI-assisted **project
+evaluation plus a recorded video viva** for universities, built first for
+**MBA / PGP programmes** (term projects, capstones, summer internships, live
+cases, dissertations).
 
-ALITA is a domain-independent academic project assessment and viva platform.
-This repository contains the Phase 0 project foundation; assessment, AI, voice,
-authentication, and institutional workflows are not implemented yet.
+ALITA evaluates a student's project against the faculty's rubric, **cites the
+exact passages** behind every recommended mark, and then runs an **adaptive
+video viva**: an examiner asks questions grounded in the student's own
+submission, the student answers **on camera**, and follow-ups adapt to what
+they actually said. Faculty **replay each answer next to its transcript** and
+the evidence-cited review, override with reasons, and release the official
+result. The AI's output is a recommendation, never the grade.
 
-## Prerequisites
+See [PRODUCT.md](PRODUCT.md) for the product brief (ICP, differentiation,
+packaging hypotheses, risks, and next priorities).
 
-- Docker Engine with Docker Compose v2
-- Node.js 22 or newer and npm 10 or newer (for local frontend development)
-- Python 3.12 or newer (for local backend development)
+## What works today (MVP vertical slice)
 
-## Start the application
+| Area              | What you can do                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Multi-tenant SaaS | Institutions, flexible organisation units (programme / term / course / section), course staffing and enrolment, role memberships mapped to **permission codes** (routes never check role names).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Auth              | Email + password, scrypt hashes, opaque session token in an `HttpOnly`, `SameSite=Lax` cookie (only its SHA-256 is stored), server-side logout/revocation, CSRF header on mutations, login throttling.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Faculty           | Create an assessment from an MBA rubric template, tune criteria and weights, publish (rubric versions become immutable and content-hashed), see the roster, AI recommendations, integrity signals, cohort analytics.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Student           | See assigned work, upload PDF / DOCX / PPTX / Markdown / text (text extracted with page / slide / section provenance), track status, take the recorded video viva, see the released result and feedback.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Video viva        | Camera + mic permission check, self-view, 4-second microphone test, recording consent, then one question at a time: examiner question on screen (read aloud by a local voice), student records an answer on camera (REC indicator, timer, 3-minute cap), upload, local transcription, next adaptive question. No skipping; leaving resumes at the same question.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Faculty playback  | Each answer's recording plays inside the review, beside the transcript (click a timed segment to seek), per-answer analysis, STT engine label, speech duration, face-presence ratio and the device-check record. Recordings are institution-scoped: only the student and their course faculty can play them (not other students, not admins, not other tenants). Faculty views are audited.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| AI evaluation     | Per-criterion recommended marks, performance band, confidence and rationale, each with **citations to submission chunks and viva turns**. Re-runs are kept as immutable history.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Adaptive viva     | Questions anchored on the student's own claims (problem statement, figures, frameworks, recommendation, implementation). Thin or generic answers get a follow-up probe; strong answers escalate to harder variants.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Integrity signals | Generic/boilerplate language density, unsourced figures, thin or ungrounded viva answers, answers read verbatim from the report, and measured video signals: **no speech detected** (after one re-record prompt), **face not visible** in most sampled frames, answers **typed instead of recorded**, **check code not heard** (each question shows a random code the student says first), **picture barely changes** (still image), **long gap before answering**, plus report-side **copied from a classmate**, **keyword lists**, **hidden DOCX text** and **instructions aimed at the grader**. Pre-recorded clips longer than the question has been open, replayed bytes, forged containers and replacing an answered question are refused by the server. Faculty can set an assignment to **video only** (default: typed fallback allowed and flagged). See `docs/security/cheat-threat-model.md`. Shown to faculty only, labelled as signals, never as misconduct findings. No proctoring score is invented. |
+| Human in the loop | Faculty decisions are append-only records (AI marks, final marks, reason, reviewer). Overrides require a reason. Release without a completed viva requires explicit confirmation. Students never see AI drafts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Institution admin | Cohort analytics (criterion averages, distribution, risk mix, faculty override rate) and an append-only audit trail.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Audit             | Sign-ins, assessment/rubric publication, uploads (with file hashes), viva start/finish, every AI run, overrides and releases. Free text is never logged. PostgreSQL triggers make evidence tables append-only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+
+### Video viva engines: free and local only
+
+| Step           | What actually runs                                                                                                                                                                                                              | Fallback                                                                                                                                                                                                                                                                          |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Capture        | Browser `getUserMedia` + `MediaRecorder` (WebM VP8/Opus). Uploaded once per answer to the API's local object store under the institution's prefix, SHA-256 recorded, then stream-copy remuxed (no re-encode) so it is seekable. | —                                                                                                                                                                                                                                                                                 |
+| Speech-to-text | **faster-whisper `base.en`** (open Whisper weights, int8 on CPU) on the Alita server. About 1 s per answer on this 8-core box.                                                                                                  | If the server has no STT engine: the browser's **on-device** speech recognition, only when the browser reports it can run locally (`processLocally`). Cloud-backed Web Speech is deliberately not used. Otherwise a clearly labelled **typed answer** option, flagged to faculty. |
+| Examiner voice | **Piper `en_US-lessac-medium`** (local neural TTS) generates each question's audio on the server; cached per institution.                                                                                                       | An on-device browser voice (`localService` voices only), else on-screen text only.                                                                                                                                                                                                |
+| Signals        | Audio energy (speech seconds) via PyAV + NumPy; face presence via OpenCV's bundled Haar frontal-face detector on ~1 frame/second. Presence only: no identity matching, no emotion or gaze scoring.                              | Without the libraries the signals are reported as "not analysed", never guessed.                                                                                                                                                                                                  |
+
+The UI labels the engine that actually ran ("faster-whisper base.en · runs
+locally on the Alita server"), and each answer stores which engine produced its
+transcript. Models are downloaded once from public Hugging Face repos
+(`python -m alita.media.fetch_models`, ~210 MB) and then run offline. Nothing
+is sent to a paid or third-party AI service. Install the engines with
+`pip install -e "apps/api[media]"`; the API runs without them.
+
+### AI engine: free and offline by default
+
+The default engine (`AI_PROVIDER=heuristic`) is a **deterministic, rule-based
+evaluator** (it is not an LLM, and the UI says so). It needs no API key, sends
+no data anywhere and costs nothing, so the product is fully demoable and every
+score is reproducible and explainable.
+
+Optionally, point `AI_PROVIDER=openai_compatible` at a **self-hosted**
+OpenAI-compatible endpoint (Ollama, vLLM, LM Studio) to rephrase viva
+questions and refine scores. LLM output is bounded (±0.15 per criterion),
+citations are validated against real chunk IDs (invented ones are dropped),
+and any failure falls back to the heuristic engine. Non-local endpoints are
+refused unless `AI_ALLOW_REMOTE=true`, so a stray API key cannot cause spend.
+
+## Run it
+
+### Docker Compose
 
 ```sh
 cp .env.example .env
 docker compose up --build
 ```
 
-The frontend is at <http://localhost:5173>, the API at
-<http://localhost:8000>, and interactive API documentation at
-<http://localhost:8000/docs>. The API readiness endpoint at
-<http://localhost:8000/health/ready> verifies its PostgreSQL connection.
+- Web app: <http://localhost:5173> (the Vite dev server proxies `/api` to the
+  API, so the session cookie stays first-party)
+- API docs: <http://localhost:8000/docs>, readiness: <http://localhost:8000/health/ready>
 
-The Compose database uses local-only development credentials. Do not reuse
-them outside local development. To apply database migrations:
+The API container runs `alembic upgrade head`, fetches the free speech models
+on first boot when `MEDIA_FETCH_MODELS=true` (about 210 MB into the
+`api_models` volume; skipped later), seeds the demo tenant when
+`SEED_DEMO=true`, then starts Uvicorn. Uploads and recordings live in the
+`api_storage` volume. `docker compose down -v` deletes the database, uploads,
+recordings, models and the frontend dependency cache.
+
+The video viva needs camera access, which browsers only allow on `https://`
+or `http://localhost`. Use <http://localhost:5173>, not a LAN IP.
+
+### Without Docker
+
+Requires PostgreSQL 16+ with pgvector, Python 3.12+, Node 22+.
 
 ```sh
-docker compose exec api alembic -c alembic.ini upgrade head
+python -m venv .venv && source .venv/bin/activate
+pip install -e "apps/api[dev,media]"
+export DATABASE_URL=postgresql+psycopg://alita:alita_local_dev@127.0.0.1:5432/alita
+export STORAGE_DIR=$PWD/.storage MODEL_DIR=$PWD/.models
+(cd apps/api && alembic -c alembic.ini upgrade head && python -m alita.media.fetch_models && python -m alita.seed)
+(cd apps/api && uvicorn alita.main:app --port 8000 --reload) &
+npm ci && npm run dev --workspace @alita/web
 ```
 
-Stop the services with `docker compose down`. Add `-v` only when you intend to
-delete the local PostgreSQL data volume and the disposable frontend dependency
-cache.
+### Demo accounts
 
-## Local quality checks
+All seeded accounts use the password **`alita-demo`** (fictional local demo
+data; override it with `DEMO_PASSWORD` before seeding). The sign-in page has
+one-click buttons for the first three.
 
-Install frontend dependencies and run its checks:
+| Role              | Email                                              | Notes                                                                                                                                                                       |
+| ----------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Faculty           | `ananya.rao@dim.edu`                               | Teaches SM-401 Strategic Management                                                                                                                                         |
+| Student           | `aarav@dim.edu`                                    | Nothing submitted yet: use for the full student journey                                                                                                                     |
+| Institution admin | `admin@dim.edu`                                    | Analytics and audit trail                                                                                                                                                   |
+| Faculty           | `vikram.iyer@dim.edu`                              | Teaches MR-402 (has a draft SIP assessment)                                                                                                                                 |
+| Students          | `diya@`, `kabir@`, `meera@`, `rohan@dim.edu`       | Kabir: strong report and viva. Meera: generic report and thin viva (high risk). Rohan: viva pending. Seeded vivas are scripted text, labelled "seeded demo · no recording". |
+| Other tenant      | `faculty@northfield.edu`, `student@northfield.edu` | Separate institution, used to show and test isolation                                                                                                                       |
+
+Sample uploads (fictional) are in [`samples/`](samples/) as PDF, DOCX and PPTX.
+
+### Happy-path walkthrough
+
+1. Sign in as **Prof. Ananya Rao**, then go to **New assessment**. Pick a type (the MBA rubric template follows the type), adjust weights, then **Create & publish**.
+2. Sign in as **Aarav Sharma**, open the assessment, upload `samples/term-project-kulhad.pdf`, then **Start video viva**. Turn on the camera and mic, run the mic test, tick consent, then **Record answer** for each question. Try a vague answer to see the follow-up probe.
+3. Sign in as Prof. Rao again, open the assessment, then **Review**. On the **Video viva** tab, play each answer next to its timed transcript and analysis; check the cited evidence and integrity signals. Override a criterion (a reason is required), add feedback, then **Release result**.
+4. Sign in as Aarav to see the official result. Sign in as **Dr. Kavita Nair** for analytics and the audit trail.
+
+`e2e/happy_path.py` automates this in a real headless Chrome and saves
+screenshots. A server has no camera or person, so the run uses honest
+fixtures: Chrome's synthetic camera pattern for video, and answers spoken by
+the local Piper voice for audio, which the real faster-whisper engine then
+transcribes. Because the synthetic camera shows no face, the face-presence
+signal correctly flags every e2e answer.
 
 ```sh
-npm ci
-npm run check
+pip install playwright piper-tts
+python e2e/make_voice_fixtures.py --voice $MODEL_DIR/piper/en_US-lessac-medium.onnx
+python e2e/happy_path.py --chrome /path/to/chrome --out ../alita-demo
 ```
 
-Install and check the backend:
+## Quality checks
 
 ```sh
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e "apps/api[dev]"
+npm ci && npm run check                       # eslint, prettier, tsc, vitest, build
+pip install -e "apps/api[dev]"
 ruff check apps/api/src apps/api/tests
 ruff format --check apps/api/src apps/api/tests
-mypy apps/api/src
-pytest apps/api/tests
+(cd apps/api && mypy src)                      # strict config lives in apps/api
+pytest apps/api/tests                          # API flow, video viva, isolation, auth, engine
 ```
 
-See [the development workflow](docs/development.md) for running either app
-outside Compose and for database configuration.
+Backend tests run against SQLite so CI needs no database, and inject a fake
+speech engine so they need no models. Recording-signal tests (speech energy,
+face presence on a public-domain NASA portrait) run when the `media` extra is
+installed and are skipped otherwise. The Alembic migrations are verified
+against PostgreSQL 16 with pgvector.
+
+## Not production-ready yet
+
+This is a credible MVP, not a production deployment. Known gaps:
+
+- **SSO:** no OIDC/SAML yet (only local email + password). No MFA, password reset or invitations.
+- **RLS:** tenant isolation is enforced in application code and covered by tests. PostgreSQL row-level security, a separate least-privilege DB role and composite tenant FKs are designed but not applied.
+- **Storage:** files go to local disk behind an `ObjectStore` interface. S3-compatible storage, signed URLs, malware scanning and retention/deletion jobs are not built. Scanned PDFs need OCR, which is not supported yet.
+- **AI:** the default engine is heuristic. LLM scoring is optional, only for self-hosted endpoints, and has not been calibrated against faculty marks. No embeddings or RAG yet (pgvector is installed but unused).
+- **Video viva:** recorded, turn-by-turn, not a live two-way call (LiveKit stays deferred, see ADR 0004). No identity verification (face matching against an ID photo) and no proctoring score. Face presence uses a classic Haar detector that misses side profiles and poor lighting, so it is a prompt to watch the clip, not evidence. STT is English-only (`base.en`); Hinglish and strong accents will transcribe less accurately. Recordings have no retention or deletion schedule yet, and transcription runs inline in the request (fine for a class, needs a worker queue at cohort scale).
+- **Platform:** no billing or plan limits, no LMS (Moodle/Canvas) or SIS integration, no bulk roster import, no background job queue (evaluation runs inline), and rate limiting is in-memory.
+- **Compliance:** the viva records explicit consent to video recording, but full DPDP/GDPR consent management, recording retention policy, data-residency controls and a DPIA are still to do. Video of faces is biometric-adjacent personal data; treat it that way before any pilot.
 
 ## Project documentation
 
+- [Product brief](PRODUCT.md)
 - [Architecture overview](docs/architecture.md)
 - [System architecture](docs/architecture/system-architecture.md)
 - [Architecture decisions](docs/architecture/architecture-decisions.md)
