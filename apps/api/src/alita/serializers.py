@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from alita import services
+from alita.models import (
+    Assignment,
+    Document,
+    EvaluationRun,
+    Interview,
+    InterviewTurn,
+    OrgUnit,
+    Result,
+    RubricCriterion,
+    RubricVersion,
+    Submission,
+)
+
+
+def iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+def course(db: Session, unit: OrgUnit) -> dict[str, Any]:
+    parents: list[OrgUnit] = []
+    cursor = unit
+    while cursor.parent_id is not None and len(parents) < 6:
+        parent = db.get(OrgUnit, cursor.parent_id)
+        if parent is None:
+            break
+        parents.append(parent)
+        cursor = parent
+    return {
+        "id": str(unit.id),
+        "code": unit.code,
+        "name": unit.name,
+        "kind": unit.kind,
+        "path": [
+            {"kind": p.kind, "name": p.name, "code": p.code} for p in reversed(parents)
+        ],
+        "attributes": unit.attributes,
+    }
+
+
+def criterion(c: RubricCriterion) -> dict[str, Any]:
+    return {
+        "id": str(c.id),
+        "key": c.key,
+        "name": c.name,
+        "description": c.description,
+        "max_marks": c.max_marks,
+        "evidence_source": c.evidence_source,
+        "descriptors": c.descriptors,
+    }
+
+
+def rubric(db: Session, version: RubricVersion | None) -> dict[str, Any] | None:
+    if version is None:
+        return None
+    criteria = services.rubric_criteria(db, version.id)
+    return {
+        "id": str(version.id),
+        "version": version.version,
+        "status": version.status,
+        "template_code": version.template_code,
+        "content_hash": version.content_hash,
+        "published_at": iso(version.published_at),
+        "total_marks": sum(c.max_marks for c in criteria),
+        "criteria": [criterion(c) for c in criteria],
+    }
+
+
+def assignment(db: Session, a: Assignment) -> dict[str, Any]:
+    unit = db.get(OrgUnit, a.course_id)
+    return {
+        "id": str(a.id),
+        "title": a.title,
+        "kind": a.kind,
+        "brief": a.brief,
+        "status": a.status,
+        "due_at": iso(a.due_at),
+        "viva_required": a.viva_required,
+        "viva_question_count": a.viva_question_count,
+        "created_at": iso(a.created_at),
+        "published_at": iso(a.published_at),
+        "course": course(db, unit) if unit else None,
+        "created_by": services.display_name(db, a.created_by),
+    }
+
+
+def document(d: Document, include_text: bool = False) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "id": str(d.id),
+        "filename": d.filename,
+        "content_type": d.content_type,
+        "size_bytes": d.size_bytes,
+        "sha256": d.sha256,
+        "processing_status": d.processing_status,
+        "word_count": d.word_count,
+        "created_at": iso(d.created_at),
+    }
+    return data
+
+
+def turns_for(
+    rows: list[InterviewTurn], include_analysis: bool
+) -> list[dict[str, Any]]:
+    out = []
+    for t in rows:
+        item: dict[str, Any] = {
+            "sequence": t.sequence,
+            "speaker": t.speaker,
+            "content": t.content,
+            "created_at": iso(t.created_at),
+        }
+        if include_analysis:
+            meta = dict(t.meta or {})
+            item["meta"] = meta
+        out.append(item)
+    return out
+
+
+def interview(db: Session, i: Interview, include_analysis: bool) -> dict[str, Any]:
+    rows = services.interview_turns(db, i.id)
+    asked = sum(
+        1 for t in rows if t.speaker == "examiner" and not (t.meta or {}).get("closing")
+    )
+    return {
+        "id": str(i.id),
+        "state": i.state,
+        "max_questions": i.max_questions,
+        "questions_asked": asked,
+        "started_at": iso(i.started_at),
+        "completed_at": iso(i.completed_at),
+        "summary": i.summary if include_analysis else None,
+        "plan": i.plan if include_analysis else None,
+        "turns": turns_for(rows, include_analysis),
+    }
+
+
+def run(db: Session, r: EvaluationRun) -> dict[str, Any]:
+    criteria = {
+        c.id: c
+        for c in db.scalars(
+            select(RubricCriterion).where(
+                RubricCriterion.rubric_version_id == r.rubric_version_id
+            )
+        )
+    }
+    recs = services.recommendations(db, r.id)
+    recs.sort(
+        key=lambda x: (
+            criteria[x.criterion_id].ordinal if x.criterion_id in criteria else 0
+        )
+    )
+    return {
+        "id": str(r.id),
+        "provider": r.provider,
+        "model": r.model,
+        "status": r.status,
+        "total_recommended": r.total_recommended,
+        "max_total": r.max_total,
+        "summary": r.summary,
+        "integrity": r.integrity,
+        "with_viva": r.interview_id is not None,
+        "created_at": iso(r.created_at),
+        "recommendations": [
+            {
+                "id": str(x.id),
+                "criterion_id": str(x.criterion_id),
+                "criterion_name": criteria[x.criterion_id].name
+                if x.criterion_id in criteria
+                else "",
+                "evidence_source": criteria[x.criterion_id].evidence_source
+                if x.criterion_id in criteria
+                else "document",
+                "recommended_marks": x.recommended_marks,
+                "max_marks": x.max_marks,
+                "level": x.level,
+                "confidence": x.confidence,
+                "rationale": x.rationale,
+                "evidence": x.evidence,
+            }
+            for x in recs
+        ],
+    }
+
+
+def result(r: Result | None) -> dict[str, Any] | None:
+    if r is None:
+        return None
+    return {
+        "total_marks": r.total_marks,
+        "max_marks": r.max_marks,
+        "grade": r.grade,
+        "breakdown": r.breakdown,
+        "feedback": r.feedback,
+        "released_at": iso(r.released_at),
+    }
+
+
+STUDENT_STATUS = {
+    "processing": "Processing upload",
+    "viva_pending": "Viva pending",
+    "viva_in_progress": "Viva in progress",
+    "under_review": "With faculty for review",
+    "released": "Result released",
+}
+
+
+def submission_summary(db: Session, s: Submission) -> dict[str, Any]:
+    return {
+        "id": str(s.id),
+        "status": s.status,
+        "status_label": STUDENT_STATUS.get(s.status, s.status),
+        "current_version": s.current_version,
+        "created_at": iso(s.created_at),
+        "updated_at": iso(s.updated_at),
+    }

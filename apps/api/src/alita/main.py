@@ -8,20 +8,36 @@ from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
 
+from alita.ai.provider import get_engine as get_ai
 from alita.config import settings
 from alita.health import router as health_router
 from alita.logging_config import configure_logging
+from alita.routers.admin import router as admin_router
+from alita.routers.assignments import router as assignments_router
+from alita.routers.auth import router as auth_router
+from alita.routers.submissions import router as submissions_router
 
 configure_logging()
 logger = logging.getLogger(__name__)
-app = FastAPI(title="ALITA API", version="0.1.0")
+app = FastAPI(title="ALITA API", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(settings.web_origins),
-    allow_methods=["GET"],
-    allow_headers=["*"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT"],
+    allow_headers=["content-type", "x-alita-csrf"],
 )
 app.include_router(health_router)
+app.include_router(auth_router)
+app.include_router(assignments_router)
+app.include_router(submissions_router)
+app.include_router(admin_router)
+
+
+@app.get("/api/v1/meta", tags=["meta"])
+def meta() -> dict[str, str]:
+    engine = get_ai()
+    return {"engine": engine.name, "engine_label": engine.label, "version": app.version}
 
 
 @app.middleware("http")
@@ -30,12 +46,17 @@ async def log_request(
     call_next: RequestResponseEndpoint,
 ) -> Response:
     request_id = str(uuid4())
+    request.state.request_id = request_id
     started_at = time.perf_counter()
     status_code = 500
     try:
         response = await call_next(request)
         status_code = response.status_code
         response.headers["X-Request-ID"] = request_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
         return response
     finally:
         logger.info(

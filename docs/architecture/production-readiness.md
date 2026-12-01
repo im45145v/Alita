@@ -5,6 +5,17 @@
 **Scope:** Phase 0 repository and the proposed future architecture. This
 checklist is not a compliance attestation or external penetration-test report.
 
+## Update: MVP vertical slice (2026-12-01)
+
+Branch `feat/mba-saas-mvp` adds local auth with hashed opaque sessions,
+permission-code authorization, tenant-scoped data model and migration,
+submissions with text extraction, evidence-cited AI recommendations (offline
+heuristic engine by default), an adaptive text viva, faculty override and
+release, admin analytics, and an append-only audit trail. Cross-tenant and
+cross-student access tests are included. The decision below still applies:
+SSO, RLS, object storage and scanning, rate limiting, and the deployment items
+remain open (see README "Not production-ready yet").
+
 ## Current evidence
 
 ### Implemented and locally verified

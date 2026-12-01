@@ -1,43 +1,145 @@
+import { useCallback, useEffect, useState } from "react";
 import "./App.css";
+import { api, ApiError } from "./api";
+import { Loading } from "./components/ui";
+import AdminAudit from "./pages/AdminAudit";
+import AdminOverview from "./pages/AdminOverview";
+import AssignmentNew from "./pages/AssignmentNew";
+import FacultyAssignment from "./pages/FacultyAssignment";
+import FacultyHome from "./pages/FacultyHome";
+import Login from "./pages/Login";
+import StudentAssignment from "./pages/StudentAssignment";
+import StudentHome from "./pages/StudentHome";
+import SubmissionReview from "./pages/SubmissionReview";
+import Viva from "./pages/Viva";
+import { match, navigate, useRoute } from "./router";
+import type { Me } from "./types";
 
-const apiBaseUrl = (
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"
-).replace(/\/+$/, "");
+type NavItem = { label: string; path: string; icon: string };
+
+function navFor(me: Me): NavItem[] {
+  const items: NavItem[] = [];
+  if (me.permissions.includes("assignment.manage")) {
+    items.push({ label: "Assessments", path: "/", icon: "▦" });
+    items.push({
+      label: "New assessment",
+      path: "/assignments/new",
+      icon: "+",
+    });
+  } else if (me.permissions.includes("submission.create_own")) {
+    items.push({ label: "My projects", path: "/", icon: "▦" });
+  }
+  if (me.permissions.includes("analytics.institution")) {
+    items.push({ label: "Institution overview", path: "/", icon: "◔" });
+    items.push({ label: "Audit trail", path: "/admin/audit", icon: "≣" });
+  }
+  return items;
+}
+
+function Page({ me, route }: { me: Me; route: string }) {
+  const isFaculty = me.permissions.includes("assignment.manage");
+  const isAdmin = me.permissions.includes("analytics.institution");
+  let params: Record<string, string> | null;
+
+  if (route === "/assignments/new" && isFaculty) return <AssignmentNew />;
+  if (route === "/admin/audit" && isAdmin) return <AdminAudit />;
+  if ((params = match("/assignments/:id", route)))
+    return isFaculty || isAdmin ? (
+      <FacultyAssignment id={params.id} canManage={isFaculty} />
+    ) : (
+      <StudentAssignment id={params.id} />
+    );
+  if ((params = match("/submissions/:id", route)))
+    return <SubmissionReview id={params.id} canManage={isFaculty} />;
+  if ((params = match("/viva/:submissionId", route)))
+    return <Viva submissionId={params.submissionId} />;
+  if (isAdmin) return <AdminOverview />;
+  if (isFaculty) return <FacultyHome me={me} />;
+  return <StudentHome me={me} />;
+}
 
 function App() {
+  const [me, setMe] = useState<Me | null>(null);
+  const [checked, setChecked] = useState(false);
+  const route = useRoute();
+
+  const loadMe = useCallback(async () => {
+    try {
+      setMe(await api<Me>("/auth/me"));
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status !== 401) console.error(err);
+      setMe(null);
+    } finally {
+      setChecked(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadMe();
+  }, [loadMe]);
+
+  if (!checked) return <Loading label="Starting ALITA…" />;
+  if (!me) return <Login onSignedIn={loadMe} />;
+
+  const logout = async () => {
+    await api("/auth/logout", { method: "POST" }).catch(() => undefined);
+    setMe(null);
+    navigate("/");
+  };
+  const nav = navFor(me);
+  const initials = me.user.display_name
+    .replace(/^(Prof\.|Dr\.)\s*/, "")
+    .split(" ")
+    .map((p) => p[0])
+    .slice(0, 2)
+    .join("");
+
   return (
-    <main className="shell">
-      <header className="brand">
-        <div className="brand-mark" aria-hidden="true">
-          A
+    <div className="app">
+      <aside className="sidebar">
+        <a className="logo" href="#/">
+          <span className="logo-mark">A</span>
+          <span>
+            <strong>ALITA</strong>
+            <small>Project assessment &amp; viva</small>
+          </span>
+        </a>
+        <div className="tenant">
+          <span className="tenant-label">Institution</span>
+          <strong>{me.institution.name}</strong>
         </div>
-        <span>ALITA</span>
-      </header>
-      <section className="welcome" aria-labelledby="welcome-title">
-        <p className="eyebrow">
-          Adaptive Learning &amp; Intelligent Teaching Assistant
-        </p>
-        <h1 id="welcome-title">
-          Assessment with evidence. Learning with purpose.
-        </h1>
-        <p className="intro">
-          A domain-independent platform for academic project assessment and
-          faculty-led vivas.
-        </p>
-        <div className="status-card">
-          <span className="status-dot" aria-hidden="true" />
-          <span>Development foundation is ready</span>
-          <a href={`${apiBaseUrl}/health/ready`}>Check API health</a>
+        <nav>
+          {nav.map((item) => (
+            <a
+              key={item.path + item.label}
+              href={`#${item.path}`}
+              className={route === item.path ? "active" : ""}
+            >
+              <span className="nav-icon" aria-hidden="true">
+                {item.icon}
+              </span>
+              {item.label}
+            </a>
+          ))}
+        </nav>
+        <div className="sidebar-foot">
+          <div className="me">
+            <span className="avatar">{initials}</span>
+            <span>
+              <strong>{me.user.display_name}</strong>
+              <small>{me.role_labels.join(", ")}</small>
+            </span>
+          </div>
+          <button className="btn btn-ghost btn-sm" onClick={logout}>
+            Sign out
+          </button>
         </div>
-        <p className="phase-note">
-          Phase 0 foundation. Assessment workflows are not available yet.
-        </p>
-      </section>
-      <footer>
-        <span>ALITA</span>
-        <span>Adaptive Learning &amp; Intelligent Teaching Assistant</span>
-      </footer>
-    </main>
+      </aside>
+      <main className="content">
+        <Page me={me} route={route} />
+      </main>
+    </div>
   );
 }
 

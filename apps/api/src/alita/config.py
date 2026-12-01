@@ -1,11 +1,33 @@
 import os
 from dataclasses import dataclass
+from pathlib import Path
+
+
+def _bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
 @dataclass(frozen=True)
 class Settings:
     database_url: str
     web_origins: tuple[str, ...]
+    environment: str
+    session_ttl_hours: int
+    cookie_secure: bool
+    storage_dir: Path
+    max_upload_mb: int
+    ai_provider: str
+    ai_base_url: str | None
+    ai_model: str | None
+    ai_api_key: str | None
+    ai_allow_remote: bool
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
 
 
 def load_settings() -> Settings:
@@ -18,6 +40,20 @@ def load_settings() -> Settings:
         web_origins=tuple(
             origin.strip() for origin in origins.split(",") if origin.strip()
         ),
+        environment=os.getenv("ALITA_ENV", "development").strip().lower(),
+        session_ttl_hours=int(os.getenv("SESSION_TTL_HOURS", "12")),
+        cookie_secure=_bool("COOKIE_SECURE", False),
+        storage_dir=Path(os.getenv("STORAGE_DIR", "/tmp/alita-storage")),
+        max_upload_mb=int(os.getenv("MAX_UPLOAD_MB", "20")),
+        # "heuristic" is the deterministic offline engine (no network, no cost).
+        # "openai_compatible" targets a self-hosted endpoint such as Ollama/vLLM.
+        ai_provider=os.getenv("AI_PROVIDER", "heuristic").strip().lower(),
+        ai_base_url=os.getenv("AI_BASE_URL") or None,
+        ai_model=os.getenv("AI_MODEL") or None,
+        ai_api_key=os.getenv("AI_API_KEY") or None,
+        # Remote (non-localhost) LLM endpoints are refused unless explicitly
+        # allowed, so a stray API key in the environment never incurs cost.
+        ai_allow_remote=_bool("AI_ALLOW_REMOTE", False),
     )
 
 

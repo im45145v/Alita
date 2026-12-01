@@ -10,7 +10,9 @@ COPY --chown=10001:10001 pyproject.toml ./
 COPY --chown=10001:10001 src ./src
 COPY --chown=10001:10001 alembic.ini ./
 COPY --chown=10001:10001 alembic ./alembic
-RUN python -m pip install --no-cache-dir '.[dev]'
+COPY --chown=10001:10001 start.sh ./start.sh
+RUN python -m pip install --no-cache-dir '.[dev]' \
+    && mkdir -p /data/storage && chown -R 10001:10001 /data
 
 EXPOSE 8000
 USER 10001:10001

@@ -13,7 +13,9 @@ docker compose up --build
 Compose starts PostgreSQL with pgvector, the API, and the Vite frontend. It
 waits for the database before starting the API and for the API readiness check
 before starting the frontend. The frontend and API are available on ports 5173
-and 8000. Database migrations are explicit:
+and 8000. The API container applies migrations and seeds the demo tenant on start
+(`apps/api/start.sh`; set `SEED_DEMO=false` to skip seeding). To re-run
+migrations by hand:
 
 ```sh
 docker compose exec api alembic -c alembic.ini upgrade head
@@ -47,8 +49,8 @@ mypy apps/api/src
 pytest apps/api/tests
 ```
 
-The health endpoint tests use an in-memory SQLite connection so the test suite
-does not require a running PostgreSQL instance. The local Compose stack remains
+The API tests use SQLite (in-memory or temp-file) with the same ORM models and
+seed data, so the test suite does not require a running PostgreSQL instance. The local Compose stack remains
 the way to verify PostgreSQL and the pgvector migration end to end.
 
 GitHub Actions runs the frontend lint, formatting, type, test, and production
