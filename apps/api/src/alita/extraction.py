@@ -70,15 +70,115 @@ def extract_segments(filename: str, data: bytes) -> list[Segment]:
 
 
 def _pdf(data: bytes) -> list[Segment]:
-    from pypdf import PdfReader
+    return _pdf_read(data)[0]
+
+
+# Text a reader can't see: invisible render mode, under 2 pt, or white fill
+# on a page with nothing painted behind it.
+_TINY_PT = 2.0
+_SHOW_OPS = {b"Tj", b"TJ", b"'", b'"'}
+_PAINT_OPS = {b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*", b"sh", b"Do"}
+
+
+def _mul(a: list[float], b: list[float]) -> list[float]:
+    return [
+        a[0] * b[0] + a[1] * b[2],
+        a[0] * b[1] + a[1] * b[3],
+        a[2] * b[0] + a[3] * b[2],
+        a[2] * b[1] + a[3] * b[3],
+        a[4] * b[0] + a[5] * b[2] + b[4],
+        a[4] * b[1] + a[5] * b[3] + b[5],
+    ]
+
+
+def _is_white(color: list[float]) -> bool:
+    if len(color) in (1, 3):
+        return all(c >= 0.98 for c in color)
+    if len(color) == 4:  # CMYK
+        return all(c <= 0.02 for c in color)
+    return False
+
+
+def _strip_hidden_ops(page: Any, reader: Any) -> tuple[Any, bool]:
+    """Return the page's content stream with invisible text operators blanked."""
+    from pypdf.generic import ArrayObject, ByteStringObject, ContentStream
+
+    content = ContentStream(page.get_contents(), reader)
+    ident = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    state: dict[str, Any] = {"ctm": ident, "fill": [0.0], "mode": 0, "size": 12.0}
+    stack: list[dict[str, Any]] = []
+    tm = ident
+    painted = False  # a non-white shape or image could sit behind white text
+    changed = False
+    for i, (operands, op) in enumerate(content.operations):
+        nums = [float(x) for x in operands if isinstance(x, (int, float))]
+        if op == b"q":
+            stack.append(dict(state))
+        elif op == b"Q" and stack:
+            state = stack.pop()
+        elif op == b"cm" and len(nums) == 6:
+            state["ctm"] = _mul(nums, state["ctm"])
+        elif op in (b"g", b"rg", b"k", b"sc", b"scn"):
+            if nums:
+                state["fill"] = nums
+        elif op == b"Tr" and nums:
+            state["mode"] = int(nums[0])
+        elif op == b"Tf" and nums:
+            state["size"] = abs(nums[-1])
+        elif op == b"BT":
+            tm = ident
+        elif op == b"Tm" and len(nums) == 6:
+            tm = nums
+        elif op in _PAINT_OPS:
+            if op == b"Do" or op == b"sh" or not _is_white(state["fill"]):
+                painted = True
+        elif op in _SHOW_OPS:
+            m = _mul(tm, state["ctm"])
+            scale = abs(m[0] * m[3] - m[1] * m[2]) ** 0.5
+            hidden = (
+                state["mode"] == 3
+                or state["size"] * scale < _TINY_PT
+                or (_is_white(state["fill"]) and not painted)
+            )
+            if hidden:
+                changed = True
+                if op == b"TJ":
+                    content.operations[i] = ([ArrayObject()], b"TJ")
+                elif op == b"Tj":
+                    content.operations[i] = ([ByteStringObject(b"")], b"Tj")
+                else:  # ' and " also move to the next line
+                    content.operations[i] = ([], b"T*")
+    return content, changed
+
+
+def _pdf_read(data: bytes) -> tuple[list[Segment], int]:
+    from pypdf import PdfReader, PdfWriter
 
     reader = PdfReader(io.BytesIO(data))
+    writer: Any = None
     segments = []
+    hidden = 0
     for index, page in enumerate(reader.pages, start=1):
-        text = page.extract_text() or ""
+        full = page.extract_text() or ""
+        text = full
+        try:
+            content, changed = _strip_hidden_ops(page, reader)
+            if changed:
+                # pypdf only rewrites content on writer-owned pages
+                writer = writer or PdfWriter(clone_from=reader)
+                copy = writer.pages[index - 1]
+                copy.replace_contents(_strip_hidden_ops(copy, writer)[0])
+                text = copy.extract_text() or ""
+                hidden += max(0, len(_ink(full)) - len(_ink(text)))
+        except Exception:  # odd content streams: fall back to plain text
+            text = full
         if text.strip():
             segments.append(Segment(f"p. {index}", text))
-    return segments
+    return segments, hidden
+
+
+def _ink(text: str) -> str:
+    return re.sub(r"\s+", "", text)
 
 
 def _run_hidden(run: Any) -> bool:
@@ -111,7 +211,13 @@ def _visible_text(paragraph: Any) -> tuple[str, int]:
 
 def hidden_text_chars(filename: str, data: bytes) -> int:
     """Characters excluded from evaluation because a reader can't see them."""
-    if suffix_of(filename) != ".docx":
+    suffix = suffix_of(filename)
+    if suffix == ".pdf":
+        try:
+            return _pdf_read(data)[1]
+        except Exception:
+            return 0
+    if suffix != ".docx":
         return 0
     try:
         import docx

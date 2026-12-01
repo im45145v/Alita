@@ -41,6 +41,12 @@ services:
       PIPER_VOICE: ${PIPER_VOICE:-en_US-lessac-medium}
       MAX_VIDEO_MB: ${MAX_VIDEO_MB:-150}
       MAX_ANSWER_SECONDS: ${MAX_ANSWER_SECONDS:-180}
+      # Login throttling keys on the client address. The web proxy forwards it
+      # in X-Forwarded-For; trust that header only from the proxy. Here the API
+      # port is bound to 127.0.0.1 so only the local proxy can reach it. In
+      # production set this to your reverse proxy's address, never "*" on an
+      # exposed port.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-*}
     command: ["sh", "/app/start.sh"]
     volumes:
       - api_storage:/data/storage

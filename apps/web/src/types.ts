@@ -350,3 +350,33 @@ export interface Analytics {
   grades: Record<string, number>;
   distribution: { label: string; count: number }[];
 }
+
+export interface QueueReason {
+  code: string;
+  label: string;
+  severity: "high" | "medium" | "low";
+  message: string;
+  target: "viva" | "report";
+  turns: number[];
+}
+
+export interface QueueRow {
+  submission_id: string;
+  student: string;
+  assignment: { id: string; title: string };
+  status: string;
+  updated_at: string;
+  ai_total: number | null;
+  max_total: number | null;
+  with_viva: boolean;
+  risk: string | null;
+  reasons: QueueReason[];
+  priority: number;
+}
+
+export interface ReviewQueue {
+  needs_look: QueueRow[];
+  ready: QueueRow[];
+  waiting_on_student: QueueRow[];
+  order: string[];
+}

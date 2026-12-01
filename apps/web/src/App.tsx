@@ -10,6 +10,7 @@ import FacultyHome from "./pages/FacultyHome";
 import Login from "./pages/Login";
 import StudentAssignment from "./pages/StudentAssignment";
 import StudentHome from "./pages/StudentHome";
+import ReviewQueue from "./pages/ReviewQueue";
 import SubmissionReview from "./pages/SubmissionReview";
 import VideoViva from "./pages/VideoViva";
 import { match, navigate, useRoute } from "./router";
@@ -21,6 +22,7 @@ function navFor(me: Me): NavItem[] {
   const items: NavItem[] = [];
   if (me.permissions.includes("assignment.manage")) {
     items.push({ label: "Assessments", path: "/", icon: "▦" });
+    items.push({ label: "Review queue", path: "/review", icon: "☰" });
     items.push({
       label: "New assessment",
       path: "/assignments/new",
@@ -41,7 +43,11 @@ function Page({ me, route }: { me: Me; route: string }) {
   const isAdmin = me.permissions.includes("analytics.institution");
   let params: Record<string, string> | null;
 
+  const [path, qs] = route.split("?");
+  const query = new URLSearchParams(qs ?? "");
   if (route === "/assignments/new" && isFaculty) return <AssignmentNew />;
+  if (path === "/review" && isFaculty)
+    return <ReviewQueue assignmentId={query.get("assignment")} />;
   if (route === "/admin/audit" && isAdmin) return <AdminAudit />;
   if ((params = match("/assignments/:id", route)))
     return isFaculty || isAdmin ? (
@@ -50,7 +56,14 @@ function Page({ me, route }: { me: Me; route: string }) {
       <StudentAssignment id={params.id} />
     );
   if ((params = match("/submissions/:id", route)))
-    return <SubmissionReview id={params.id} canManage={isFaculty} />;
+    return (
+      <SubmissionReview
+        key={route}
+        id={params.id}
+        canManage={isFaculty}
+        query={query}
+      />
+    );
   if ((params = match("/viva/:submissionId", route)))
     return <VideoViva submissionId={params.submissionId} />;
   if (isAdmin) return <AdminOverview />;
@@ -114,7 +127,7 @@ function App() {
             <a
               key={item.path + item.label}
               href={`#${item.path}`}
-              className={route === item.path ? "active" : ""}
+              className={route.split("?")[0] === item.path ? "active" : ""}
             >
               <span className="nav-icon" aria-hidden="true">
                 {item.icon}

@@ -186,17 +186,28 @@ export default function FacultyAssignment({
           </span>
         }
         actions={
-          canManage &&
-          (a.status === "draft" || a.draft_rubric) && (
-            <button
-              className="btn btn-primary"
-              onClick={publish}
-              disabled={busy}
-            >
-              {a.status === "draft"
-                ? "Publish to students"
-                : "Publish rubric v" + a.draft_rubric?.version}
-            </button>
+          canManage && (
+            <>
+              {a.status !== "draft" && (
+                <a
+                  className="btn btn-secondary"
+                  href={`#/review?assignment=${a.id}`}
+                >
+                  Review queue
+                </a>
+              )}
+              {(a.status === "draft" || a.draft_rubric) && (
+                <button
+                  className="btn btn-primary"
+                  onClick={publish}
+                  disabled={busy}
+                >
+                  {a.status === "draft"
+                    ? "Publish to students"
+                    : "Publish rubric v" + a.draft_rubric?.version}
+                </button>
+              )}
+            </>
           )
         }
       />

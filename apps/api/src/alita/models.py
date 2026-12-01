@@ -106,6 +106,24 @@ class AuthSession(Base):
     user_agent: Mapped[str | None] = mapped_column(String(300), nullable=True)
 
 
+class LoginAttempt(Base):
+    """Persisted login attempts for throttling (survives restarts, shared by
+    API workers). Pre-authentication, so not tenant-scoped; keyed by the
+    normalised email and client address. An admin unlock sets cleared_at."""
+
+    __tablename__ = "login_attempts"
+    id: Mapped[uuid.UUID] = _pk()
+    email: Mapped[str] = mapped_column(String(254), index=True)
+    client: Mapped[str] = mapped_column(String(64), index=True)
+    succeeded: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    cleared_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 # ---------------------------------------------------------------------------
 # Configurable academic organisation (programme / term / course / section)
 

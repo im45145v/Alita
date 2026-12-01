@@ -180,9 +180,23 @@ export default function StudentAssignment({ id }: { id: string }) {
               <h3>With your faculty</h3>
               <p>
                 Your submission{a.viva_required ? " and viva are" : " is"}{" "}
-                complete. Your faculty will review the evaluation and release
-                the official result.
+                complete. Nothing more is needed from you right now.
               </p>
+              <ol className="next-steps" data-testid="next-steps">
+                <li>
+                  Your faculty reads your report
+                  {a.viva_required ? " and watches your viva recordings" : ""}.
+                </li>
+                <li>
+                  They may ask you for a short follow-up conversation if
+                  something needs clarifying. That is routine, not an
+                  accusation.
+                </li>
+                <li>
+                  Your marks and feedback appear on this page once they release
+                  them. Only your faculty sets the grade.
+                </li>
+              </ol>
             </Card>
           )}
 
@@ -214,7 +228,8 @@ export default function StudentAssignment({ id }: { id: string }) {
               {replace && (
                 <p className="alert alert-warn">
                   Replacing your files creates a new version and requires a new
-                  viva.
+                  viva. Your faculty can see earlier versions and that the viva
+                  was restarted.
                 </p>
               )}
             </Card>

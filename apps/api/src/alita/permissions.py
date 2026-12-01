@@ -6,6 +6,7 @@ from enum import StrEnum
 class Perm(StrEnum):
     INSTITUTION_READ = "institution.read"
     MEMBERS_READ = "members.read"
+    MEMBERS_MANAGE = "members.manage"
     AUDIT_READ = "audit.read"
     ANALYTICS_INSTITUTION = "analytics.institution"
     ANALYTICS_COURSE = "analytics.course"
@@ -27,6 +28,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Perm]] = {
         {
             Perm.INSTITUTION_READ,
             Perm.MEMBERS_READ,
+            Perm.MEMBERS_MANAGE,
             Perm.AUDIT_READ,
             Perm.ANALYTICS_INSTITUTION,
             Perm.ANALYTICS_COURSE,

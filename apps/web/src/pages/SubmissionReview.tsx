@@ -14,7 +14,13 @@ import {
 } from "../components/ui";
 import { bytes, formatDate, pct } from "../format";
 import { useApi } from "../hooks";
-import type { Evidence, SubmissionDetail, Turn } from "../types";
+import {
+  SPEEDS,
+  TURN_SIGNAL_LABEL,
+  savedSpeed,
+  turnSignals,
+} from "../reviewSignals";
+import type { Evidence, ReviewQueue, SubmissionDetail, Turn } from "../types";
 
 type Final = { marks: number; reason: string };
 
@@ -73,8 +79,25 @@ function secs(n: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function Playback({ turn }: { turn: Turn }) {
+function Playback({
+  turn,
+  rate = 1,
+  focus = false,
+}: {
+  turn: Turn;
+  rate?: number;
+  focus?: boolean;
+}) {
   const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.playbackRate = rate;
+  }, [rate]);
+  useEffect(() => {
+    const v = ref.current;
+    if (!focus || !v) return;
+    v.currentTime = 0;
+    void v.play()?.catch(() => undefined);
+  }, [focus]);
   const m = turn.meta?.media;
   const url = turn.media?.recording_url;
   const sig = m?.signals;
@@ -87,6 +110,9 @@ function Playback({ turn }: { turn: Turn }) {
           controls
           preload="metadata"
           src={url}
+          onLoadedMetadata={(e) => {
+            e.currentTarget.playbackRate = rate;
+          }}
           data-testid={`recording-${turn.sequence}`}
         />
       )}
@@ -164,7 +190,15 @@ function Playback({ turn }: { turn: Turn }) {
   );
 }
 
-export function TurnView({ turn }: { turn: Turn }) {
+export function TurnView({
+  turn,
+  rate,
+  focus,
+}: {
+  turn: Turn;
+  rate?: number;
+  focus?: boolean;
+}) {
   const a = turn.meta?.analysis;
   const hasMedia = turn.speaker === "student" && !!turn.meta?.media;
   const timed = (turn.meta?.media?.stt?.segments?.length ?? 0) > 1;
@@ -180,7 +214,7 @@ export function TurnView({ turn }: { turn: Turn }) {
         )}
         <span className="muted">#{turn.sequence}</span>
       </div>
-      {hasMedia && <Playback turn={turn} />}
+      {hasMedia && <Playback turn={turn} rate={rate} focus={focus} />}
       {!(hasMedia && timed && turn.media?.recording_url) && (
         <p>{turn.content}</p>
       )}
@@ -217,9 +251,11 @@ export function TurnView({ turn }: { turn: Turn }) {
 export default function SubmissionReview({
   id,
   canManage,
+  query,
 }: {
   id: string;
   canManage: boolean;
+  query?: URLSearchParams;
 }) {
   const { data, setData, error } = useApi<SubmissionDetail>(
     `/submissions/${id}`,
@@ -232,6 +268,37 @@ export default function SubmissionReview({
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [rate, setRate] = useState(savedSpeed);
+  const [focusSeq, setFocusSeq] = useState<number | null>(null);
+  const { data: queue } = useApi<ReviewQueue>(
+    canManage ? "/review-queue" : null,
+  );
+  const jumped = useRef(false);
+
+  const focusTurn = (seq: number) => {
+    setPanel("viva");
+    setHighlight(`turn-${seq}`);
+    setFocusSeq(seq);
+    setTimeout(
+      () =>
+        document
+          .getElementById(`turn-${seq}`)
+          ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      50,
+    );
+  };
+
+  // Deep links from the review queue: ?turn=N opens that answer's clip,
+  // ?panel=source|profile opens the document side.
+  useEffect(() => {
+    if (!data || jumped.current || !query) return;
+    jumped.current = true;
+    const turn = Number(query.get("turn"));
+    const p = query.get("panel");
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (turn) focusTurn(turn);
+    else if (p === "source" || p === "profile") setPanel(p);
+  }, [data, query]);
 
   useEffect(() => {
     if (!data?.evaluation) return;
@@ -255,6 +322,28 @@ export default function SubmissionReview({
 
   if (error) return <ErrorNote message={error} />;
   if (!data) return <Loading />;
+  const order = queue?.order ?? [];
+  const nextId = order.includes(id)
+    ? order[order.indexOf(id) + 1]
+    : order.find((x) => x !== id);
+  const flagged = (data.interview?.turns ?? [])
+    .map((t) => ({ seq: t.sequence, codes: turnSignals(t) }))
+    .filter((t) => t.codes.length > 0);
+  const changeRate = (r: number) => {
+    setRate(r);
+    globalThis.localStorage?.setItem("alita.playbackRate", String(r));
+  };
+  const stepFlag = (dir: 1 | -1) => {
+    if (!flagged.length) return;
+    const i = flagged.findIndex((f) => f.seq === focusSeq);
+    const next =
+      i < 0
+        ? dir === 1
+          ? 0
+          : flagged.length - 1
+        : (i + dir + flagged.length) % flagged.length;
+    focusTurn(flagged[next].seq);
+  };
   const released = Boolean(data.result);
   const editable = canManage && !released && Boolean(run);
 
@@ -344,19 +433,35 @@ export default function SubmissionReview({
           </span>
         }
         actions={
-          editable && (
-            <button
-              className="btn btn-secondary"
-              disabled={Boolean(busy)}
-              onClick={() =>
-                act("rerun", () =>
-                  api(`/submissions/${id}/evaluate`, { method: "POST" }),
-                )
-              }
-            >
-              {busy === "rerun" ? "Re-evaluating…" : "Re-run AI evaluation"}
-            </button>
-          )
+          <>
+            {canManage && (
+              <a className="btn btn-ghost" href="#/review">
+                ← Queue
+              </a>
+            )}
+            {canManage && nextId && (
+              <a
+                className="btn btn-secondary"
+                href={`#/submissions/${nextId}`}
+                data-testid="next-in-queue"
+              >
+                Next in queue →
+              </a>
+            )}
+            {editable && (
+              <button
+                className="btn btn-secondary"
+                disabled={Boolean(busy)}
+                onClick={() =>
+                  act("rerun", () =>
+                    api(`/submissions/${id}/evaluate`, { method: "POST" }),
+                  )
+                }
+              >
+                {busy === "rerun" ? "Re-evaluating…" : "Re-run AI evaluation"}
+              </button>
+            )}
+          </>
         }
       />
       <AiNotice label={data.engine?.label} />
@@ -609,6 +714,22 @@ export default function SubmissionReview({
               {data.result.feedback && (
                 <p className="prose">{data.result.feedback}</p>
               )}
+              {canManage && (
+                <p>
+                  {nextId ? (
+                    <a
+                      className="btn btn-primary"
+                      href={`#/submissions/${nextId}`}
+                    >
+                      Next in queue →
+                    </a>
+                  ) : (
+                    <a className="btn btn-secondary" href="#/review">
+                      Queue is clear. Back to review queue
+                    </a>
+                  )}
+                </p>
+              )}
             </Card>
           )}
         </div>
@@ -680,12 +801,78 @@ export default function SubmissionReview({
                       {formatDate(data.interview.media.consented_at ?? "")}
                     </small>
                   )}
+                  <div className="flag-nav" data-testid="flag-nav">
+                    <div className="flag-nav-row">
+                      <strong>
+                        {flagged.length
+                          ? `Flagged answers · ${flagged.length}`
+                          : "No answer-level signals"}
+                      </strong>
+                      {flagged.length > 0 && (
+                        <span className="flag-step">
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => stepFlag(-1)}
+                          >
+                            ‹ Prev
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => stepFlag(1)}
+                          >
+                            Next flag ›
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                    {flagged.length > 0 && (
+                      <div className="flag-chips">
+                        {flagged.map((f) => (
+                          <button
+                            key={f.seq}
+                            type="button"
+                            className={`flag-chip ${focusSeq === f.seq ? "active" : ""}`}
+                            onClick={() => focusTurn(f.seq)}
+                          >
+                            #{f.seq} ·{" "}
+                            {f.codes
+                              .map((c) => TURN_SIGNAL_LABEL[c])
+                              .join(", ")}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div
+                      className="speed"
+                      role="group"
+                      aria-label="Playback speed"
+                    >
+                      <span className="muted">Playback speed</span>
+                      {SPEEDS.map((sp) => (
+                        <button
+                          key={sp}
+                          type="button"
+                          aria-pressed={rate === sp}
+                          className={rate === sp ? "active" : ""}
+                          onClick={() => changeRate(sp)}
+                        >
+                          {sp}×
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   {data.interview.turns.map((t) => (
                     <div
                       key={t.sequence}
                       className={highlight === `turn-${t.sequence}` ? "hl" : ""}
                     >
-                      <TurnView turn={t} />
+                      <TurnView
+                        turn={t}
+                        rate={rate}
+                        focus={focusSeq === t.sequence}
+                      />
                     </div>
                   ))}
                 </>

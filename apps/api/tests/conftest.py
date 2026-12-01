@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from alita.database import get_db  # noqa: E402
 from alita.main import app  # noqa: E402
 from alita.models import Base  # noqa: E402
-from alita.routers import auth  # noqa: E402
 from alita.seed import DEMO_PASSWORD, seed  # noqa: E402
 
 CSRF = {"x-alita-csrf": "1"}
@@ -38,7 +37,6 @@ def session_factory(tmp_path: object) -> Iterator[sessionmaker[Session]]:
             db.close()
 
     app.dependency_overrides[get_db] = override
-    auth._FAILURES.clear()
     try:
         yield factory
     finally:

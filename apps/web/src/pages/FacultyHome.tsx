@@ -32,17 +32,22 @@ export default function FacultyHome({ me }: { me: Me }) {
         title={`Good to see you, Prof. ${first}`}
         subtitle="Your project assessments, AI recommendations waiting for review, and viva progress."
         actions={
-          <a className="btn btn-primary" href="#/assignments/new">
-            + New assessment
-          </a>
+          <>
+            <a className="btn btn-secondary" href="#/review">
+              Review queue
+            </a>
+            <a className="btn btn-primary" href="#/assignments/new">
+              + New assessment
+            </a>
+          </>
         }
       />
       <div className="stat-row">
-        <div className="stat-tile tone-accent">
+        <a className="stat-tile tone-accent stat-link" href="#/review">
           <span>Ready for your review</span>
           <strong>{totals.toReview}</strong>
-          <small>AI evaluation + viva complete</small>
-        </div>
+          <small>Open the review queue →</small>
+        </a>
         <div className="stat-tile tone-warn">
           <span>Awaiting student viva</span>
           <strong>{totals.viva}</strong>

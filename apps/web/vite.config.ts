@@ -9,14 +9,14 @@ export default defineConfig({
   server: {
     // Same-origin API access keeps the session cookie first-party.
     proxy: {
-      "/api": { target: apiTarget, changeOrigin: false },
-      "/health": { target: apiTarget, changeOrigin: false },
+      "/api": { target: apiTarget, changeOrigin: false, xfwd: true },
+      "/health": { target: apiTarget, changeOrigin: false, xfwd: true },
     },
   },
   preview: {
     proxy: {
-      "/api": { target: apiTarget, changeOrigin: false },
-      "/health": { target: apiTarget, changeOrigin: false },
+      "/api": { target: apiTarget, changeOrigin: false, xfwd: true },
+      "/health": { target: apiTarget, changeOrigin: false, xfwd: true },
     },
   },
   test: {

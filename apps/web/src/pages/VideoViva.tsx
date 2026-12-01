@@ -435,7 +435,8 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
               : ""}
             . Your recordings and transcript are now with your faculty, who will
             review them alongside your submission and release the official
-            result.
+            result. You don&apos;t need to do anything else. Your result will
+            appear on the assessment page when it is released.
           </div>
           <button
             className="btn btn-primary"

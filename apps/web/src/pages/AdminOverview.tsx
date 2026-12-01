@@ -7,6 +7,8 @@ import {
   RiskBadge,
   StatusBadge,
 } from "../components/ui";
+import { useState } from "react";
+import { api } from "../api";
 import { useApi } from "../hooks";
 import type { Analytics, Assignment } from "../types";
 import { AnalyticsView } from "./FacultyAssignment";
@@ -22,6 +24,77 @@ interface Overview {
     override_rate: number | null;
   })[];
   cohort: Analytics;
+}
+
+interface Member {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  recent_failed_logins: number;
+}
+
+/** Accounts with recent failed sign-ins. Blocks expire on their own after 15
+ * minutes; unlocking clears them now, e.g. after someone sprayed guesses at a
+ * student's known email. */
+export function SignInProblems() {
+  const { data, setData } = useApi<Member[]>("/admin/members");
+  const [msg, setMsg] = useState<string | null>(null);
+  const flagged = (data ?? []).filter((m) => m.recent_failed_logins > 0);
+  const unlock = async (m: Member) => {
+    const res = await api<{ cleared_failures: number }>(
+      `/admin/members/${m.id}/unlock-login`,
+      { method: "POST" },
+    );
+    setMsg(`Cleared ${res.cleared_failures} failed sign-ins for ${m.name}.`);
+    setData(
+      (data ?? []).map((x) =>
+        x.id === m.id ? { ...x, recent_failed_logins: 0 } : x,
+      ),
+    );
+  };
+  return (
+    <Card title="Sign-in problems">
+      {msg && <div className="alert alert-good">{msg}</div>}
+      {flagged.length ? (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Member</th>
+              <th>Role</th>
+              <th>Failed sign-ins (15 min)</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {flagged.map((m) => (
+              <tr key={m.id}>
+                <td>
+                  {m.name} <small className="muted">{m.email}</small>
+                </td>
+                <td>{m.role}</td>
+                <td>{m.recent_failed_logins}</td>
+                <td>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => void unlock(m)}
+                  >
+                    Unlock sign-in
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="muted">
+          No recent failed sign-ins. Temporary blocks clear on their own after
+          15 minutes, and a member can always sign in from a network they used
+          before.
+        </p>
+      )}
+    </Card>
+  );
 }
 
 export default function AdminOverview() {
@@ -102,6 +175,7 @@ export default function AdminOverview() {
           </tbody>
         </table>
       </Card>
+      <SignInProblems />
     </>
   );
 }
