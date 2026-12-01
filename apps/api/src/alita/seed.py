@@ -262,7 +262,15 @@ def seed(db: Session) -> bool:
         for answer in answers:
             if interview.state != "in_progress":
                 break
-            services.answer_interview(db, sp, interview, answer, engine, None)
+            services.answer_interview(
+                db,
+                sp,
+                interview,
+                answer,
+                engine,
+                None,
+                media={"mode": "seeded", "note": "Demo seed: scripted, no recording"},
+            )
         assert db.get(Interview, interview.id) is not None
     db.commit()
     return True

@@ -92,7 +92,7 @@ export default function AssignmentNew() {
       <PageHeader
         eyebrow="New assessment"
         title="Create a project assessment"
-        subtitle="Start from an MBA rubric template, tune the weights, and decide whether an AI viva is required."
+        subtitle="Start from an MBA rubric template, tune the weights, and decide whether a recorded video viva is required."
       />
       <div className="grid-2">
         <Card title="1 · Assessment details">
@@ -157,7 +157,7 @@ export default function AssignmentNew() {
               />
             </label>
             <label>
-              AI viva
+              Video viva
               <select
                 value={viva ? "yes" : "no"}
                 onChange={(e) => setViva(e.target.value === "yes")}

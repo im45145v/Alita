@@ -59,12 +59,12 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
           </span>
         </div>
         <h1>
-          Evidence-based project evaluation and AI viva for business schools.
+          Project evaluation plus a recorded video viva, for business schools.
         </h1>
         <p>
           Rubric-aligned recommendations that cite the student&apos;s own work,
-          an adaptive viva that checks who really did it, and faculty who stay
-          in charge of every grade.
+          an adaptive on-camera viva that checks who really did the work, and
+          faculty who stay in charge of every grade.
         </p>
         <ul className="hero-points">
           <li>
@@ -73,8 +73,9 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
             answers.
           </li>
           <li>
-            <strong>Viva-verified ownership</strong>
-            Questions adapt to the report and probe thin or generic answers.
+            <strong>Video viva, verified ownership</strong>
+            Students answer on camera; questions adapt to the report and probe
+            thin answers. Faculty replay every answer.
           </li>
           <li>
             <strong>Faculty decide</strong>

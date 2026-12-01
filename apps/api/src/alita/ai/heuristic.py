@@ -667,8 +667,13 @@ def summarise_viva(turns: list[TurnIn]) -> dict[str, Any]:
     grounding = sum(float(a.get("grounding", 0)) for a in analyses) / len(analyses)
     thin = sum(1 for a in analyses if a.get("thin"))
     flags = Counter(f for a in analyses for f in a.get("flags", []))
+    modes = Counter(
+        str((t.meta.get("media") or {}).get("mode", "typed")) for t in answers
+    )
     return {
         "answers": len(analyses),
+        "video_answers": modes.get("video", 0),
+        "typed_answers": modes.get("typed", 0),
         "avg_specificity": round(spec, 2),
         "avg_grounding": round(grounding, 2),
         "thin_answers": thin,
@@ -1055,6 +1060,37 @@ def assess_integrity(
                     "code": "read_from_report",
                     "severity": "medium",
                     "message": "Some answers largely repeat report text verbatim.",
+                }
+            )
+        no_speech = int(fc.get("no_speech_detected", 0))
+        if no_speech:
+            flags.append(
+                {
+                    "code": "no_speech_detected",
+                    "severity": "medium" if no_speech == 1 else "high",
+                    "message": f"No speech was detected in {no_speech} recorded "
+                    "answer(s), even after a re-record prompt.",
+                }
+            )
+        off_cam = int(fc.get("face_not_visible", 0))
+        if off_cam:
+            flags.append(
+                {
+                    "code": "face_not_visible",
+                    "severity": "medium",
+                    "message": f"A face was visible in under half of the sampled "
+                    f"frames for {off_cam} answer(s) (local face-presence check, "
+                    "not identity verification). Watch the recording.",
+                }
+            )
+        typed = int(fc.get("typed_fallback", 0))
+        if typed:
+            flags.append(
+                {
+                    "code": "typed_fallback",
+                    "severity": "medium" if typed >= 2 else "low",
+                    "message": f"{typed} answer(s) were typed instead of recorded "
+                    "on camera (student-reported device problem).",
                 }
             )
         if float(viva.get("avg_grounding", 1)) < 0.2:

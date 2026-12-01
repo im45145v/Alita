@@ -1,6 +1,8 @@
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
+    HF_HOME=/data/models/hf \
+    HF_HUB_DISABLE_TELEMETRY=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
@@ -11,8 +13,11 @@ COPY --chown=10001:10001 src ./src
 COPY --chown=10001:10001 alembic.ini ./
 COPY --chown=10001:10001 alembic ./alembic
 COPY --chown=10001:10001 start.sh ./start.sh
-RUN python -m pip install --no-cache-dir '.[dev]' \
-    && mkdir -p /data/storage && chown -R 10001:10001 /data
+# INSTALL_MEDIA=false builds a slimmer image without local speech engines.
+ARG INSTALL_MEDIA=true
+RUN if [ "$INSTALL_MEDIA" = "true" ]; then EXTRAS="dev,media"; else EXTRAS="dev"; fi \
+    && python -m pip install --no-cache-dir ".[${EXTRAS}]" \
+    && mkdir -p /data/storage /data/models && chown -R 10001:10001 /data
 
 EXPOSE 8000
 USER 10001:10001

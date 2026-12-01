@@ -139,11 +139,57 @@ export interface AnswerAnalysis {
   notes: string[];
 }
 
+export interface TurnMediaPublic {
+  mode: "video" | "typed" | "seeded" | null;
+  stt_engine: string | null;
+  stt_model: string | null;
+  fallback_reason: string | null;
+  recording_url?: string;
+}
+
+export interface RecordingSignals {
+  duration_s: number | null;
+  has_audio: boolean | null;
+  has_video: boolean | null;
+  speech_seconds: number | null;
+  peak_dbfs: number | null;
+  face_checked: boolean;
+  face_visible_ratio: number | null;
+  frames_sampled: number;
+  multiple_faces_frames: number;
+}
+
+export interface TranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface TurnMediaMeta {
+  mode: string;
+  content_type?: string;
+  size_bytes?: number;
+  sha256?: string;
+  client_duration_ms?: number;
+  fallback_reason?: string;
+  note?: string;
+  stt?: {
+    engine: string;
+    model: string | null;
+    where: string;
+    language?: string | null;
+    segments?: TranscriptSegment[];
+  };
+  signals?: RecordingSignals;
+  flags?: string[];
+}
+
 export interface Turn {
   sequence: number;
   speaker: "examiner" | "student";
   content: string;
   created_at: string;
+  media?: TurnMediaPublic | null;
   meta?: {
     topic_id?: string;
     difficulty?: string;
@@ -151,7 +197,41 @@ export interface Turn {
     reason?: string;
     analysis?: AnswerAnalysis;
     closing?: boolean;
+    media?: TurnMediaMeta;
   };
+}
+
+export interface InterviewMedia {
+  consented_at: string | null;
+  device_checked: boolean;
+  last_device_check?: {
+    camera: boolean;
+    microphone: boolean;
+    mic_level_ok: boolean;
+    camera_label?: string | null;
+    microphone_label?: string | null;
+    resolution?: string | null;
+    at: string;
+  } | null;
+  no_speech_retries?: Record<string, number>;
+}
+
+export interface MediaCapabilities {
+  stt: {
+    available: boolean;
+    engine: string | null;
+    model: string | null;
+    label: string;
+  };
+  tts: {
+    available: boolean;
+    engine: string | null;
+    voice: string | null;
+    label: string;
+  };
+  max_answer_seconds: number;
+  max_video_mb: number;
+  remote_ai: boolean;
 }
 
 export interface Interview {
@@ -162,6 +242,7 @@ export interface Interview {
   started_at: string;
   completed_at: string | null;
   summary: Record<string, number | string | Record<string, number>> | null;
+  media?: InterviewMedia;
   turns: Turn[];
 }
 

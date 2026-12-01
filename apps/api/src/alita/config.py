@@ -24,6 +24,13 @@ class Settings:
     ai_model: str | None
     ai_api_key: str | None
     ai_allow_remote: bool
+    stt_engine: str
+    whisper_model: str
+    tts_engine: str
+    piper_voice: str
+    model_dir: Path
+    max_video_mb: int
+    max_answer_seconds: int
 
     @property
     def is_production(self) -> bool:
@@ -54,6 +61,14 @@ def load_settings() -> Settings:
         # Remote (non-localhost) LLM endpoints are refused unless explicitly
         # allowed, so a stray API key in the environment never incurs cost.
         ai_allow_remote=_bool("AI_ALLOW_REMOTE", False),
+        # Local, free media engines only. "auto" uses them when installed.
+        stt_engine=os.getenv("STT_ENGINE", "auto").strip().lower(),
+        whisper_model=os.getenv("WHISPER_MODEL", "base.en"),
+        tts_engine=os.getenv("TTS_ENGINE", "auto").strip().lower(),
+        piper_voice=os.getenv("PIPER_VOICE", "en_US-lessac-medium"),
+        model_dir=Path(os.getenv("MODEL_DIR", "/tmp/alita-models")),
+        max_video_mb=int(os.getenv("MAX_VIDEO_MB", "150")),
+        max_answer_seconds=int(os.getenv("MAX_ANSWER_SECONDS", "180")),
     )
 
 

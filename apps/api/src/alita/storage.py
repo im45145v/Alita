@@ -13,6 +13,12 @@ class ObjectStore(Protocol):
 
     def get(self, key: str) -> bytes: ...
 
+    def path(self, key: str) -> Path: ...
+
+    def put_at(self, key: str, data: bytes) -> None: ...
+
+    def delete(self, key: str) -> None: ...
+
 
 class LocalDiskStore:
     def __init__(self, root: Path) -> None:
@@ -26,11 +32,22 @@ class LocalDiskStore:
         path.write_bytes(data)
         return key
 
-    def get(self, key: str) -> bytes:
+    def path(self, key: str) -> Path:
         path = (self.root / key).resolve()
         if self.root.resolve() not in path.parents:
             raise ValueError("Invalid storage key")
-        return path.read_bytes()
+        return path
+
+    def get(self, key: str) -> bytes:
+        return self.path(key).read_bytes()
+
+    def put_at(self, key: str, data: bytes) -> None:
+        path = self.path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def delete(self, key: str) -> None:
+        self.path(key).unlink(missing_ok=True)
 
 
 def get_store() -> ObjectStore:

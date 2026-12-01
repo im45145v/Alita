@@ -4,6 +4,9 @@ from collections.abc import Iterator
 
 os.environ.setdefault("STORAGE_DIR", tempfile.mkdtemp(prefix="alita-test-store-"))
 os.environ["AI_PROVIDER"] = "heuristic"
+# Tests never load real speech models; individual tests inject fakes.
+os.environ["STT_ENGINE"] = "none"
+os.environ["TTS_ENGINE"] = "none"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

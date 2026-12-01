@@ -3,42 +3,66 @@
 Requires a running stack (web on :5173) with the demo seed, plus
 `pip install playwright` and a Chrome/Chromium binary.
 
+The video viva runs for real in the browser (getUserMedia + MediaRecorder,
+upload, server-side local speech-to-text). Because CI boxes have no camera
+or microphone, the run uses honest fixtures:
+
+* video: Chrome's built-in synthetic camera (``--use-fake-device-for-media-stream``),
+  so there is no real face and the face-presence check will say so;
+* audio: answers pre-synthesised by a local Piper voice
+  (``python e2e/make_voice_fixtures.py``), mixed into the microphone track.
+
+    python e2e/make_voice_fixtures.py --voice /path/en_US-lessac-medium.onnx
     python e2e/happy_path.py --base http://localhost:5173 --out ../alita-demo
 """
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from playwright.sync_api import Page, expect, sync_playwright
+from viva_script import ANSWERS
 
 ROOT = Path(__file__).resolve().parent.parent
 PDF = ROOT / "samples" / "term-project-kulhad.pdf"
 
-ANSWERS = [
-    "Honestly it was a good topic.",  # deliberately thin -> triggers a follow-up probe
-    "I chose it because during my summer internship the founders of a chai start-up "
-    "were debating Tier-2 expansion. I interviewed 11 kirana owners in Ranchi and "
-    "realised the real question was whether quick commerce economics work at a ₹349 "
-    "order value, so I reframed the problem around break-even within 4 quarters.",
-    "The 41% comes from our own survey of 212 respondents that I designed and ran at "
-    "two malls and three office parks from 14 to 28 September. I removed 19 incomplete "
-    "responses and validated switching intent with a regression on price premium (-0.38).",
-    "Porter's Five Forces changed my recommendation: buyer power was high because "
-    "switching costs are near zero, so I decided discounts would not build habit and "
-    "we moved to subscription packs. It misses platform dependence, so I added the "
-    "commission sensitivity.",
-    "The strongest counter-argument is commission creep from 18% to 25%; contribution "
-    "margin then falls to 14% and break-even rises to 15,200 orders. I would reverse "
-    "the plan if repeat purchase stays below 32% after the 3-month pilot.",
-    "If CAC rose 20% to about ₹216, payback moves from 2.6 to 3.1 orders; I computed "
-    "this in my model and the plan holds, but Phase 3 slips by one quarter.",
-    "I built the unit economics model and ran the survey myself; a classmate helped "
-    "with PESTEL. I used an AI tool only to proof-read the summary. I would redo the "
-    "sampling because malls over-represent higher-income buyers.",
-    "The growth lead owns the first 90 days with a ₹38 lakh budget; the KPI is repeat "
-    "rate above 32% by month 3, and an early warning is CAC above ₹220 for two weeks.",
-]
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+# Replace the microphone with a WebAudio track we can feed fixture speech
+# into; keep Chrome's synthetic camera as the video track.
+MIC_SHIM = """
+(() => {
+  const md = navigator.mediaDevices;
+  if (!md || !md.getUserMedia) return;
+  const orig = md.getUserMedia.bind(md);
+  md.getUserMedia = async (constraints) => {
+    const cam = await orig({ video: constraints.video || false, audio: false });
+    const ctx = new AudioContext();
+    const dest = ctx.createMediaStreamDestination();
+    window.__alitaSay = async (url) => {
+      await ctx.resume();
+      const data = await (await fetch(url)).arrayBuffer();
+      const buf = await ctx.decodeAudioData(data);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(dest);
+      src.start();
+      return buf.duration;
+    };
+    const track = dest.stream.getAudioTracks()[0];
+    Object.defineProperty(track, "label", { value: "Fixture voice (Piper TTS)" });
+    cam.addTrack(track);
+    return cam;
+  };
+})();
+"""
+
+
+
+def say(page: Page, name: str) -> float:
+    """Play a fixture clip into the fake microphone; returns its duration."""
+    return float(page.evaluate(f"window.__alitaSay('/__fixtures/{name}.wav')"))
 
 
 def shot(page: Page, out: Path, name: str, full: bool = True) -> None:
@@ -62,8 +86,32 @@ def run(base: str, out: Path, chrome: str | None) -> None:
     out.mkdir(parents=True, exist_ok=True)
     title = "Capstone: Pricing strategy for a quick-commerce brand"
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=chrome) if chrome else p.chromium.launch()
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        missing = [n for n in ["intro", "answer_0"] if not (FIXTURES / f"{n}.wav").exists()]
+        if missing:
+            sys.exit("Run e2e/make_voice_fixtures.py first (missing voice fixtures)")
+        args = [
+            "--use-fake-device-for-media-stream",
+            "--use-fake-ui-for-media-stream",
+            "--autoplay-policy=no-user-gesture-required",
+        ]
+        browser = (
+            p.chromium.launch(executable_path=chrome, args=args)
+            if chrome
+            else p.chromium.launch(args=args)
+        )
+        context = browser.new_context(
+            viewport={"width": 1440, "height": 900},
+            permissions=["camera", "microphone"],
+        )
+        context.add_init_script(MIC_SHIM)
+        context.route(
+            "**/__fixtures/*.wav",
+            lambda route: route.fulfill(
+                path=str(FIXTURES / route.request.url.rsplit("/", 1)[-1]),
+                content_type="audio/wav",
+            ),
+        )
+        page = context.new_page()
         page.on("pageerror", lambda e: print("PAGE ERROR", e, file=sys.stderr))
 
         page.goto(f"{base}/#/")
@@ -95,21 +143,59 @@ def run(base: str, out: Path, chrome: str | None) -> None:
         page.get_by_role("link", name=title).click()
         page.get_by_test_id("file-input").set_input_files(str(PDF))
         page.get_by_role("button", name="Submit", exact=True).click()
-        expect(page.get_by_text("Your AI viva is ready")).to_be_visible(timeout=20000)
+        expect(page.get_by_text("Your video viva is ready")).to_be_visible(timeout=20000)
         shot(page, out, "06-student-submitted")
-        page.get_by_role("button", name="Start viva").click()
-        composer = page.get_by_placeholder("Type your answer…")
-        for i, answer in enumerate(ANSWERS):
+        page.get_by_role("button", name="Start video viva").click()
+
+        # Device check: camera, mic test, consent. Required; cannot be skipped.
+        expect(page.get_by_text("Before you start")).to_be_visible()
+        page.get_by_role("button", name="Turn on camera & mic").click()
+        expect(page.get_by_text("Self-view · not recording")).to_be_visible()
+        page.get_by_role("button", name="Test microphone").click()
+        say(page, "intro")
+        expect(page.get_by_role("button", name="Test again")).to_be_visible(timeout=8000)
+        page.get_by_role("checkbox").check()
+        page.get_by_role("button", name="Test microphone").or_(
+            page.get_by_role("button", name="Test again")
+        ).click()
+        say(page, "intro")
+        page.wait_for_timeout(1500)
+        shot(page, out, "17-video-viva-setup", full=False)
+        expect(page.get_by_role("button", name="Test again")).to_be_visible(timeout=8000)
+        page.get_by_role("button", name="Start my viva").click()
+
+        question = page.get_by_test_id("viva-question")
+        for i, _ in enumerate(ANSWERS):
             if page.get_by_text("Viva complete.").is_visible():
                 break
-            expect(composer).to_be_enabled()
-            composer.fill(answer)
-            page.get_by_role("button", name="Send answer").click()
-            page.wait_for_timeout(500)
+            expect(question).to_be_visible()
+            prompt = question.inner_text()
+            page.get_by_role("button", name="● Record answer").click()
+            expect(page.get_by_text("REC", exact=False).first).to_be_visible()
+            duration = say(page, f"answer_{i}")
             if i == 1:
-                shot(page, out, "07-viva-adaptive-followup")
+                page.wait_for_timeout(int(min(duration, 6) * 1000))
+                shot(page, out, "18-video-viva-in-progress", full=False)
+                page.wait_for_timeout(int(max(0.0, duration - 6) * 1000) + 900)
+            else:
+                page.wait_for_timeout(int(duration * 1000) + 900)
+            page.get_by_role("button", name="Finish answer").click()
+            started = time.time()
+            page.wait_for_function(
+                """(prev) => {
+                    const q = document.querySelector('[data-testid=viva-question]');
+                    return document.body.innerText.includes('Viva complete.')
+                      || (q && q.innerText !== prev);
+                }""",
+                arg=prompt,
+                timeout=120000,
+            )
+            print(f"answer {i}: uploaded + transcribed in {time.time() - started:.1f}s")
+            if i == 1:
+                page.wait_for_timeout(300)
+                shot(page, out, "07-video-viva-adaptive-followup", full=False)
         expect(page.get_by_text("Viva complete.")).to_be_visible()
-        shot(page, out, "08-viva-complete")
+        shot(page, out, "08-video-viva-complete", full=False)
         logout(page)
 
         # Faculty reviews evidence, overrides one criterion and releases.
@@ -119,6 +205,21 @@ def run(base: str, out: Path, chrome: str | None) -> None:
         page.get_by_role("link", name="Review").first.click()
         expect(page.get_by_text("AI recommendation, not a grade.")).to_be_visible()
         shot(page, out, "10-faculty-review")
+        # Faculty plays the recording next to the transcript and evidence.
+        first_video = page.locator("video[data-testid^=recording-]").first
+        expect(first_video).to_be_visible()
+        page.wait_for_function(
+            "() => { const v = document.querySelector('video[data-testid^=recording-]');"
+            " return v && v.readyState >= 1; }",
+            timeout=20000,
+        )
+        page.evaluate(
+            "() => { const vs = document.querySelectorAll('video[data-testid^=recording-]');"
+            " const v = vs[Math.min(1, vs.length - 1)];"
+            " v.closest('.turn').scrollIntoView({block: 'start'}); v.currentTime = 4; }"
+        )
+        page.wait_for_timeout(800)
+        shot(page, out, "19-faculty-playback", full=False)
         first_marks = page.get_by_label("Final marks").first
         current = float(first_marks.input_value())
         first_marks.fill(str(max(0.0, current - 1)))

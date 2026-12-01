@@ -296,6 +296,8 @@ class Interview(Base):
     plan: Mapped[list[dict[str, Any]]] = mapped_column(JsonType, default=list)
     summary: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
     provider: Mapped[str] = mapped_column(String(60), default="heuristic")
+    # Video viva: device check, consent, per-question retry counters.
+    media: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
     started_at: Mapped[datetime] = _created()
     completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

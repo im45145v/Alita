@@ -1,7 +1,12 @@
 #!/bin/sh
-# Container entrypoint: migrate, optionally seed demo data, then serve.
+# Container entrypoint: migrate, optionally fetch free local media models and
+# seed demo data, then serve.
 set -e
 alembic -c alembic.ini upgrade head
+if [ "${MEDIA_FETCH_MODELS:-false}" = "true" ]; then
+  # Never fatal: without models the video viva falls back gracefully.
+  python -m alita.media.fetch_models || echo "media models unavailable; continuing"
+fi
 if [ "${SEED_DEMO:-false}" = "true" ]; then
   python -m alita.seed
 fi

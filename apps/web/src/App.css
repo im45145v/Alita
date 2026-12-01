@@ -1298,90 +1298,7 @@ textarea:disabled {
   white-space: pre-wrap;
 }
 
-/* ---------- viva ---------- */
-.viva {
-  display: grid;
-  grid-template-columns: 260px 1fr;
-  grid-template-rows: 1fr auto;
-  gap: 16px 20px;
-}
-.viva-tips {
-  grid-row: span 2;
-  padding: 16px;
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  font-size: 13px;
-  align-self: start;
-}
-.viva-tips ul {
-  padding-left: 18px;
-  margin: 8px 0 0;
-  color: var(--ink-2);
-  display: grid;
-  gap: 6px;
-}
-.chat {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 18px;
-  min-height: 360px;
-  max-height: calc(100vh - 340px);
-  overflow: auto;
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-.bubble {
-  max-width: 78%;
-  padding: 12px 14px;
-  border-radius: 14px;
-}
-.bubble p {
-  margin: 2px 0 0;
-  white-space: pre-wrap;
-}
-.bubble-who {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  opacity: 0.7;
-}
-.bubble-examiner {
-  align-self: flex-start;
-  background: #f1f2ff;
-  border-bottom-left-radius: 4px;
-}
-.bubble-student {
-  align-self: flex-end;
-  background: var(--accent);
-  color: #fff;
-  border-bottom-right-radius: 4px;
-}
-.composer {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-.composer textarea {
-  border: 0;
-  resize: vertical;
-}
-.composer textarea:focus {
-  outline: none;
-}
-.composer-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
+/* ---------- video viva ---------- */
 .viva-done {
   display: flex;
   align-items: center;
@@ -1418,5 +1335,295 @@ textarea:disabled {
   }
   .content {
     padding: 20px;
+  }
+}
+
+/* ---------- video viva ---------- */
+.vv-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 440px);
+  gap: 20px;
+  align-items: start;
+}
+.vv-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.vv-stage .card + .card {
+  margin-top: 0;
+}
+.vv-setup h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+.checklist {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0;
+  display: grid;
+  gap: 14px;
+}
+.checklist li {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  gap: 12px;
+  align-items: start;
+}
+.checklist li > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+.checklist .tick {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--muted);
+}
+.checklist li.ok .tick {
+  background: var(--good-soft);
+  border-color: transparent;
+  color: var(--good);
+}
+.checklist .row,
+.vv-answer .row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.consent {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.consent input {
+  width: auto;
+  margin-top: 3px;
+}
+.meter {
+  width: 180px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.vv-camera .meter {
+  width: 100%;
+  margin-top: 10px;
+}
+.meter span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--teal), var(--good));
+  transition: width 0.08s linear;
+}
+.selfview {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #0b1220;
+  box-shadow: var(--shadow);
+  outline: 3px solid transparent;
+  transition: outline-color 0.2s;
+}
+.selfview.live {
+  outline-color: var(--bad);
+}
+.selfview video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+.selfview-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #94a3b8;
+  font-weight: 600;
+}
+.selfview-tag,
+.rec-badge {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.65);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rec-badge {
+  background: var(--bad);
+}
+.rec-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff5a4e;
+  display: inline-block;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.rec-badge .rec-dot {
+  background: #fff;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+.vv-question {
+  border-left: 4px solid var(--accent);
+}
+.vv-q-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.vv-q-head > div {
+  display: flex;
+  flex-direction: column;
+  margin-right: auto;
+}
+.examiner-avatar {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--navy);
+  color: #fff;
+  font-weight: 800;
+}
+.vv-q-text {
+  font-size: 19px;
+  line-height: 1.5;
+  font-weight: 600;
+  margin: 14px 0 6px;
+  color: var(--ink);
+}
+.vv-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.vv-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.btn-danger {
+  background: var(--bad);
+  color: #fff;
+}
+.vv-history h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.vv-answer {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.vv-answer p {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
+.engine-note {
+  margin-top: 14px;
+  font-size: 12.5px;
+  line-height: 2;
+  color: var(--ink-2);
+}
+.fallback {
+  margin-top: 4px;
+  padding: 12px 14px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+}
+.fallback[open] {
+  display: flex;
+}
+.fallback summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.fallback > * + * {
+  margin-top: 8px;
+}
+/* faculty playback */
+.playback {
+  margin: 8px 0;
+}
+.playback video {
+  width: 100%;
+  border-radius: 10px;
+  background: #0b1220;
+  aspect-ratio: 4 / 3;
+}
+.media-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.segments {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 6px 0;
+}
+.segment {
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 3px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.segment:hover {
+  background: var(--accent-soft);
+}
+.segment time {
+  color: var(--accent);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  margin-right: 8px;
+}
+@media (max-width: 1000px) {
+  .vv-grid {
+    grid-template-columns: 1fr;
+  }
+  .vv-camera {
+    order: -1;
   }
 }

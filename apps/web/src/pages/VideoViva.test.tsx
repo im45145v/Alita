@@ -1,0 +1,92 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import VideoViva from "./VideoViva";
+
+const interview = {
+  id: "i1",
+  state: "in_progress",
+  max_questions: 6,
+  questions_asked: 1,
+  started_at: "2026-12-01T10:00:00Z",
+  completed_at: null,
+  summary: null,
+  media: { consented_at: null, device_checked: false },
+  turns: [
+    {
+      sequence: 1,
+      speaker: "examiner",
+      content: "Where does the 41% figure come from?",
+      created_at: "2026-12-01T10:00:00Z",
+      media: null,
+    },
+  ],
+};
+
+const caps = {
+  stt: {
+    available: true,
+    engine: "faster-whisper",
+    model: "base.en",
+    label: "faster-whisper base.en · runs locally on the Alita server",
+  },
+  tts: { available: false, engine: null, voice: null, label: "none" },
+  max_answer_seconds: 180,
+  max_video_mb: 150,
+  remote_ai: false,
+};
+
+function respond(body: unknown, status = 200) {
+  return Promise.resolve(
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    }),
+  );
+}
+
+describe("VideoViva", () => {
+  let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/media/capabilities")) return respond(caps);
+      if (url.endsWith("/interview")) return respond(interview);
+      return respond({ assignment: { id: "a1", title: "Capstone" } });
+    });
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it("gates the viva behind a device check and labels the local STT engine", async () => {
+    await act(async () => root.render(<VideoViva submissionId="s1" />));
+    const text = container.textContent ?? "";
+    expect(text).toContain("Before you start");
+    expect(text).toContain("cannot be skipped");
+    expect(text).toContain("faster-whisper base.en");
+    expect(text).toContain("No paid or third-party AI service");
+    const start = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Start my viva",
+    );
+    expect(start?.disabled).toBe(true);
+  });
+
+  it("explains when the browser cannot record and keeps a typed fallback", async () => {
+    await act(async () => root.render(<VideoViva submissionId="s1" />));
+    const enable = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Turn on camera"),
+    );
+    await act(async () => enable?.click());
+    expect(container.textContent).toContain("cannot record video here");
+    expect(container.textContent).toContain("Type this answer instead");
+  });
+});

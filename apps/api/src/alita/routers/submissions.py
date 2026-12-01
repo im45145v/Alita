@@ -349,6 +349,7 @@ def release(
 class AnswerBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = Field(min_length=1, max_length=6000)
+    fallback_reason: str = Field(default="not given", max_length=200)
 
 
 @router.post("/submissions/{submission_id}/interview")
@@ -386,7 +387,13 @@ def answer(
     ):
         raise not_found()
     services.answer_interview(
-        db, principal, interview, body.content.strip(), get_ai(), _rid(request)
+        db,
+        principal,
+        interview,
+        body.content.strip(),
+        get_ai(),
+        _rid(request),
+        media={"mode": "typed", "fallback_reason": body.fallback_reason.strip()},
     )
     db.commit()
     return serializers.interview(db, interview, include_analysis=False)

@@ -19,7 +19,7 @@ export default function StudentHome({ me }: { me: Me }) {
       <PageHeader
         eyebrow="Student workspace"
         title={`Hi ${first}`}
-        subtitle="Your project assessments. Submit your work, complete the AI viva, and see results once your faculty releases them."
+        subtitle="Your project assessments. Submit your work, complete the video viva, and see results once your faculty releases them."
       />
       <ErrorNote message={error} />
       {loading && !data ? (
@@ -31,7 +31,7 @@ export default function StudentHome({ me }: { me: Me }) {
             const next = !s
               ? "Submit your project"
               : s.status === "viva_pending" || s.status === "viva_in_progress"
-                ? "Take your AI viva"
+                ? "Take your video viva"
                 : s.status === "released"
                   ? "View result"
                   : "Waiting for faculty review";
@@ -54,7 +54,7 @@ export default function StudentHome({ me }: { me: Me }) {
                       <Badge tone="warn">Not submitted</Badge>
                     )}
                     <span className="muted">{dueIn(a.due_at)}</span>
-                    {a.viva_required && <Badge tone="accent">AI viva</Badge>}
+                    {a.viva_required && <Badge tone="accent">Video viva</Badge>}
                   </div>
                 </div>
                 <span className="next-step">{next} →</span>

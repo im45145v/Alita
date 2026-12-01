@@ -37,9 +37,7 @@ describe("App", () => {
     await act(async () => root.render(<App />));
     expect(container.textContent).toContain("Sign in");
     expect(container.textContent).toContain("Prof. Ananya Rao");
-    expect(container.textContent).toContain(
-      "Evidence-based project evaluation",
-    );
+    expect(container.textContent).toContain("recorded video viva");
   });
 
   it("renders the student workspace for a signed-in student", async () => {

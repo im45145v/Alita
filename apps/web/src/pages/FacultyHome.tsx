@@ -80,7 +80,7 @@ export default function FacultyHome({ me }: { me: Me }) {
                   <span className="muted">{dueIn(a.due_at)}</span>
                   {a.viva_required && (
                     <Badge tone="accent">
-                      AI viva · {a.viva_question_count} Qs
+                      Video viva · {a.viva_question_count} Qs
                     </Badge>
                   )}
                 </div>

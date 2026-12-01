@@ -11,7 +11,7 @@ import Login from "./pages/Login";
 import StudentAssignment from "./pages/StudentAssignment";
 import StudentHome from "./pages/StudentHome";
 import SubmissionReview from "./pages/SubmissionReview";
-import Viva from "./pages/Viva";
+import VideoViva from "./pages/VideoViva";
 import { match, navigate, useRoute } from "./router";
 import type { Me } from "./types";
 
@@ -52,7 +52,7 @@ function Page({ me, route }: { me: Me; route: string }) {
   if ((params = match("/submissions/:id", route)))
     return <SubmissionReview id={params.id} canManage={isFaculty} />;
   if ((params = match("/viva/:submissionId", route)))
-    return <Viva submissionId={params.submissionId} />;
+    return <VideoViva submissionId={params.submissionId} />;
   if (isAdmin) return <AdminOverview />;
   if (isFaculty) return <FacultyHome me={me} />;
   return <StudentHome me={me} />;

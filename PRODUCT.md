@@ -10,8 +10,10 @@ projects, capstones, summer internship projects (SIP), live cases and
 dissertations. Three things go wrong:
 
 1. **Ownership is unverifiable.** With generative AI, a polished report no
-   longer shows the student did the thinking. A live viva is the traditional
-   check, but faculty can't run a 20-minute viva for 300+ students per term.
+   longer shows the student did the thinking. A face-to-face viva is the
+   traditional check, but faculty can't run a 20-minute viva for 300+
+   students per term, and a typed Q&A proves little: the same AI that wrote
+   the report can write the answers.
 2. **Grading is slow and inconsistent.** Different sections and evaluators
    apply the same rubric differently, and students dispute marks they can't
    trace to evidence.
@@ -42,11 +44,17 @@ dissertations. Three things go wrong:
 
 ## How ALITA is different from a generic "AI grader"
 
-1. **Viva-verified ownership is the core.** The viva is generated from the
-   student's own claims ("You state that 41% would switch: where does that
-   come from?"). It adapts: a thin answer gets a probe, a strong one gets a
-   harder variant. An ownership criterion is scored mainly from the viva.
-   Generic graders only read the document.
+1. **The recorded video viva is the core differentiator.** After submitting,
+   each student sits an on-camera viva generated from their own claims ("You
+   state that 41% would switch: where does that come from?"). The examiner
+   asks on screen and aloud; the student answers on camera in one take, with
+   no skipping; the next question adapts to the transcript of what they said
+   (a thin answer gets a probe, a strong one a harder variant). Faculty get
+   what a real viva gives them, the student's face and voice explaining
+   their own work, but **asynchronously, in minutes per student**, with each
+   clip next to its transcript and the evidence-cited marks. Text-chat
+   "AI vivas" can be answered by another AI; generic graders only read the
+   document. An ownership criterion is scored mainly from the viva.
 2. **MBA-native rubrics.** Templates for term projects, SIP, live cases and
    dissertations use the language faculty already use: problem definition,
    structuring and frameworks, analysis and use of data, recommendation and
@@ -60,33 +68,62 @@ dissertations. Three things go wrong:
    result a faculty member released. Overrides need a reason and are audited.
    The override rate is reported as a trust metric.
 5. **Integrity signals without accusations.** Boilerplate-language density,
-   unsourced figures, thin or ungrounded viva answers, and answers read off the
-   report. These are always labelled "signals for human review" and never
-   called a misconduct finding.
-6. **Zero-cost, zero-egress default.** The default engine is deterministic and
-   offline, so pilots need no data-processing agreement with an AI vendor. A
-   self-hosted LLM is opt-in.
+   unsourced figures, thin or ungrounded viva answers, answers read off the
+   report, and only the video signals we can actually measure: no speech
+   detected, face not visible in most sampled frames, answer typed instead of
+   recorded. These are always labelled "signals for human review" and never
+   called a misconduct finding. We do not sell a "proctoring score".
+6. **Zero-cost, zero-egress default.** The evaluator is deterministic and
+   offline; speech-to-text (faster-whisper) and the examiner voice (Piper)
+   run on the institution's own server. Student faces and voices never go
+   to an AI vendor, so pilots need no data-processing agreement with one,
+   and there is no per-minute speech bill. A self-hosted LLM is opt-in.
 
 ## MVP scope (this branch) and what comes later
 
 **In the MVP:** multi-tenant data model, local auth with secure sessions,
 permission-code authorisation, faculty assessment creation from MBA templates,
 immutable rubric versions, PDF/DOCX/PPTX/MD upload with provenance-preserving
-extraction, a project profile, evidence-cited evaluation, an adaptive text viva,
-integrity signals, faculty override and release, student result view, admin
-analytics and audit trail, demo seed, and API, isolation, engine and browser
-happy-path tests.
+extraction, a project profile, evidence-cited evaluation, an **adaptive
+recorded video viva** (device check, consent, self-view, recording indicator,
+time cap, local speech-to-text and examiner voice, re-record prompt on
+silence, labelled typed fallback), faculty playback beside transcript and
+evidence, measured integrity signals, faculty override and release, student
+result view, admin analytics and audit trail, demo seed, and API, video viva,
+isolation, engine and real-browser happy-path tests.
 
-**Deliberately deferred:** SSO, RLS hardening, object storage and malware
-scanning, voice viva, LMS integration, billing, OCR, and LLM calibration.
-See the next priorities below.
+**Deliberately deferred:** a live two-way video call with an AI examiner
+(LiveKit), identity verification against an ID photo, multilingual /
+Hinglish STT, SSO, RLS hardening, object storage and malware scanning,
+recording retention jobs, background transcription queue, LMS integration,
+billing, OCR, and LLM calibration. See the next priorities below.
+
+### Why recorded turn-by-turn, not a live call (yet)
+
+A recorded viva (question → one-take answer → next question) gives faculty
+the evidence they need, works on weak campus Wi-Fi and hostel laptops,
+needs no real-time media server, and runs on free local engines. A live
+duplex call adds latency-sensitive infrastructure (TURN, SFU, streaming STT
+and TTS) and cost, for an experience students and faculty have not asked for
+yet. We keep the interview state machine engine-agnostic so a live mode can
+reuse it (ADR 0004).
 
 ## Key product decisions
 
 - **The AI recommendation is hidden from students until release.** This
   avoids anchoring and disputes over a draft.
-- **A viva is required by default.** Releasing without one needs an explicit,
-  audited confirmation, for genuine exceptions such as medical cases.
+- **A video viva is required by default.** Releasing without one needs an
+  explicit, audited confirmation, for genuine exceptions such as medical
+  cases. Students cannot skip questions; leaving resumes at the same one.
+- **One take per answer.** There is no "re-record" button, as in a real
+  viva. The only exception is a recording with no detectable speech, which
+  gets one re-record prompt (audited) before it is accepted and flagged.
+- **The typed fallback never blocks a student,** but every typed answer is
+  labelled with the student's reason and raised as a signal to faculty.
+- **Recordings are visible to the student and their course faculty only.**
+  Institution admins see analytics, not faces. Every faculty playback is
+  audited.
+- **Explicit consent before the first recording,** stored on the interview.
 - **Resubmission creates a new version and resets the viva.** Ownership must be
   shown for the work actually graded. Released results are final.
 - **Faculty decide on integrity.** Signals never lower marks automatically.
@@ -100,24 +137,27 @@ See the next priorities below.
 | Hypothesis            | Shape                                                                                                            | Why we think so                                                                              |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | H1: Programme licence | Annual per-programme licence by batch size (e.g. ₹6–12 lakh/yr for ~300–600 PGP students), unlimited assessments | Matches how Indian B-schools buy (annual budgets, per programme). Predictable for the buyer. |
-| H2: Usage add-on      | Per evaluated submission with viva (e.g. ₹100–250) for electives and executive programmes                        | Low-friction entry for single courses and EMBA                                               |
+| H2: Usage add-on      | Per evaluated submission with video viva (e.g. ₹100–250) for electives and executive programmes                  | Low-friction entry for single courses and EMBA. Local STT keeps marginal cost near zero.     |
 | H3: Free pilot        | One course for one term, free, with an override-rate and time-saved report                                       | Faculty trust has to be earned on real marks before a Dean buys                              |
 | H4: Premium tier      | SSO, data residency, LMS integration, accreditation (AoL) exports, self-hosted LLM support                       | These are what IT, accreditation and DPO stakeholders ask for                                |
 
 Validate with 5–8 programme-chair interviews and two pilots. Measure faculty
-hours saved per submission, override rate, viva completion, and student
-dispute rate.
+hours saved per submission (target: under 5 minutes of faculty time per
+video viva reviewed), override rate, viva completion rate, typed-fallback
+rate, and student dispute rate.
 
 ## Risks and mitigations
 
-| Risk                                                                                | Mitigation                                                                                                                                                                                 |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Academic integrity:** false positives harm students. Students game the viva.      | Signals only, never verdicts. Human release is required. Viva questions come from the student's own claims, so they are hard to pre-script. Next: identity check and live-viva escalation. |
-| **Faculty trust:** "a black box graded my students".                                | Cited evidence on every mark, deterministic default engine, mandatory override reasons, override-rate dashboard, and a calibration study before any LLM scoring.                           |
-| **Data protection (India DPDP Act 2023, GDPR for international students/partners)** | Tenant isolation, offline default engine (no third-party processors), audit trail, minimal PII. To do: consent notices, retention/deletion, in-region hosting, DPIA, DPA templates.        |
-| **Model bias / language fluency bias** against non-native English speakers          | Specificity is scored on content (figures, grounding, first-hand process), not polish. Monitor score gaps by cohort. Faculty override is always available.                                 |
-| **Adoption:** faculty workload during term, LMS lock-in                             | Start one course per pilot. Next: Moodle/Canvas LTI and bulk roster import.                                                                                                                |
-| **Security:** student work is sensitive                                             | HttpOnly sessions, CSRF header, permission codes, cross-tenant tests, append-only evidence tables. Next: RLS, SSO, object storage with signed URLs, malware scanning.                      |
+| Risk                                                                                                                         | Mitigation                                                                                                                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Academic integrity:** false positives harm students. Students game the viva (someone else answers, reading from a script). | Signals only, never verdicts. Human release is required. Questions come from the student's own claims and adapt to their spoken answer, so they are hard to pre-script; faculty see the face and hear the voice. Face-presence uses a basic detector and is labelled as such. Next: ID-photo match (with consent) and live-viva escalation. |
+| **Video privacy:** recordings of faces and voices are sensitive personal data under DPDP.                                    | Explicit consent, institution-scoped storage, student + course faculty access only, audited playback, no third-party processing. To do: retention schedule and deletion, encryption at rest, DPIA.                                                                                                                                          |
+| **Access and equity:** no camera, shared hostel rooms, poor connectivity, disability.                                        | One answer uploads at a time (resilient on weak networks), labelled typed fallback with a reason, faculty can waive the viva with an audited confirmation. Next: accommodations settings per student.                                                                                                                                       |
+| **Faculty trust:** "a black box graded my students".                                                                         | Cited evidence on every mark, deterministic default engine, mandatory override reasons, override-rate dashboard, and a calibration study before any LLM scoring.                                                                                                                                                                            |
+| **Data protection (India DPDP Act 2023, GDPR for international students/partners)**                                          | Tenant isolation, offline default engine (no third-party processors), audit trail, minimal PII. To do: consent notices, retention/deletion, in-region hosting, DPIA, DPA templates.                                                                                                                                                         |
+| **Model bias / language and accent bias** against non-native English speakers                                                | Specificity is scored on content (figures, grounding, first-hand process), not polish or accent. Faculty can always watch the original clip when a transcript looks wrong. Next: multilingual Whisper model and per-cohort score-gap monitoring.                                                                                            |
+| **Adoption:** faculty workload during term, LMS lock-in                                                                      | Start one course per pilot. Next: Moodle/Canvas LTI and bulk roster import.                                                                                                                                                                                                                                                                 |
+| **Security:** student work is sensitive                                                                                      | HttpOnly sessions, CSRF header, permission codes, cross-tenant tests, append-only evidence tables. Next: RLS, SSO, object storage with signed URLs, malware scanning.                                                                                                                                                                       |
 
 ## Next three priorities
 
@@ -129,6 +169,9 @@ dispute rate.
    for retrieval-grounded scoring, then calibrate against about 100
    faculty-graded MBA projects. Ship the LLM path only once agreement with
    faculty beats the heuristic baseline.
-3. **Viva at scale and integrity:** voice viva (LiveKit, ADR 0003), a live
-   faculty escalation queue for high-risk cases, identity checks, and TA /
-   external-examiner roles with assignment-scoped grants.
+3. **Video viva at scale:** move transcription to a background worker
+   (ADR 0003's reserved `workers/`), a faculty "review queue" with 2x
+   playback and jump-to-flag, recording retention policies, a multilingual
+   Whisper model, an ID-photo check at viva start (consented), and a live
+   escalation slot for high-risk cases. A live AI examiner call (LiveKit,
+   self-hosted) only if pilots ask for it.

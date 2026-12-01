@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import {
   AiNotice,
@@ -57,8 +57,99 @@ function EvidenceItem({
   );
 }
 
+const MEDIA_FLAG_LABEL: Record<string, string> = {
+  no_speech_detected: "no speech detected",
+  face_not_visible: "face not visible",
+  no_video_track: "no video track",
+  typed_fallback: "typed, not recorded",
+};
+
+function secs(n: number): string {
+  const s = Math.max(0, Math.floor(n));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function Playback({ turn }: { turn: Turn }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const m = turn.meta?.media;
+  const url = turn.media?.recording_url;
+  const sig = m?.signals;
+  const segs = m?.stt?.segments ?? [];
+  return (
+    <div className="playback">
+      {url && (
+        <video
+          ref={ref}
+          controls
+          preload="metadata"
+          src={url}
+          data-testid={`recording-${turn.sequence}`}
+        />
+      )}
+      <div className="media-badges">
+        {m?.mode === "video" && <Badge tone="accent">recorded on camera</Badge>}
+        {m?.mode === "typed" && (
+          <Badge tone="warn">
+            typed fallback{m.fallback_reason ? ` · ${m.fallback_reason}` : ""}
+          </Badge>
+        )}
+        {m?.mode === "seeded" && (
+          <Badge tone="neutral">seeded demo · no recording</Badge>
+        )}
+        {m?.stt && (
+          <Badge tone="neutral">
+            STT: {m.stt.engine}
+            {m.stt.model ? ` ${m.stt.model}` : ""} ({m.stt.where})
+          </Badge>
+        )}
+        {sig?.duration_s != null && (
+          <Badge tone="neutral">{secs(sig.duration_s)} long</Badge>
+        )}
+        {sig?.speech_seconds != null && (
+          <Badge tone="neutral">
+            ~{Math.round(sig.speech_seconds)}s of speech
+          </Badge>
+        )}
+        {sig?.face_checked && sig.face_visible_ratio != null && (
+          <Badge tone={sig.face_visible_ratio >= 0.5 ? "good" : "warn"}>
+            face visible in {Math.round(sig.face_visible_ratio * 100)}% of
+            frames
+          </Badge>
+        )}
+        {(m?.flags ?? []).map((f) => (
+          <Badge key={f} tone="bad">
+            {MEDIA_FLAG_LABEL[f] ?? f}
+          </Badge>
+        ))}
+      </div>
+      {segs.length > 1 && url && (
+        <div className="segments" aria-label="Timed transcript">
+          {segs.map((sg, i) => (
+            <button
+              key={i}
+              type="button"
+              className="segment"
+              onClick={() => {
+                if (ref.current) {
+                  ref.current.currentTime = sg.start;
+                  void ref.current.play().catch(() => undefined);
+                }
+              }}
+            >
+              <time>{secs(sg.start)}</time>
+              {sg.text}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function TurnView({ turn }: { turn: Turn }) {
   const a = turn.meta?.analysis;
+  const hasMedia = turn.speaker === "student" && !!turn.meta?.media;
+  const timed = (turn.meta?.media?.stt?.segments?.length ?? 0) > 1;
   return (
     <div id={`turn-${turn.sequence}`} className={`turn turn-${turn.speaker}`}>
       <div className="turn-head">
@@ -71,7 +162,10 @@ export function TurnView({ turn }: { turn: Turn }) {
         )}
         <span className="muted">#{turn.sequence}</span>
       </div>
-      <p>{turn.content}</p>
+      {hasMedia && <Playback turn={turn} />}
+      {!(hasMedia && timed && turn.media?.recording_url) && (
+        <p>{turn.content}</p>
+      )}
       {turn.meta?.reason && turn.speaker === "examiner" && (
         <small className="muted">Why: {turn.meta.reason}</small>
       )}
@@ -512,7 +606,7 @@ export default function SubmissionReview({
                 onClick={() => setPanel(t)}
               >
                 {t === "viva"
-                  ? "Viva transcript"
+                  ? "Video viva"
                   : t === "source"
                     ? "Submission"
                     : "Project profile"}
@@ -539,6 +633,13 @@ export default function SubmissionReview({
                           </strong>
                         </span>
                         <span>
+                          On camera{" "}
+                          <strong>
+                            {String(data.interview.summary.video_answers ?? 0)}/
+                            {String(data.interview.summary.answers)}
+                          </strong>
+                        </span>
+                        <span>
                           Ownership signal{" "}
                           <strong>
                             {String(data.interview.summary.ownership_signal)}
@@ -546,6 +647,21 @@ export default function SubmissionReview({
                         </span>
                       </div>
                     )}
+                  {data.interview.media?.last_device_check && (
+                    <small className="muted device-line">
+                      Device check:{" "}
+                      {data.interview.media.last_device_check.camera_label ||
+                        "camera"}{" "}
+                      ·{" "}
+                      {data.interview.media.last_device_check
+                        .microphone_label || "microphone"}
+                      {data.interview.media.last_device_check.resolution
+                        ? ` · ${data.interview.media.last_device_check.resolution}`
+                        : ""}{" "}
+                      · consent recorded{" "}
+                      {formatDate(data.interview.media.consented_at ?? "")}
+                    </small>
+                  )}
                   {data.interview.turns.map((t) => (
                     <div
                       key={t.sequence}
@@ -557,7 +673,7 @@ export default function SubmissionReview({
                 </>
               ) : (
                 <Empty title="Viva not started">
-                  The student has not started the AI viva yet.
+                  The student has not started the video viva yet.
                 </Empty>
               ))}
             {panel === "source" && (

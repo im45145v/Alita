@@ -652,6 +652,7 @@ def answer_interview(
     answer: str,
     engine: AIEngine,
     request_id: str | None,
+    media: dict[str, Any] | None = None,
 ) -> Interview:
     if interview.state != "in_progress":
         raise HTTPException(status.HTTP_409_CONFLICT, "Viva is not in progress")
@@ -668,12 +669,41 @@ def answer_interview(
     analysis = engine.analyze_answer(
         answer, dict(question.meta), version.project_profile, document_text
     )
+    media = media or {"mode": "typed", "fallback_reason": "not given"}
+    extra = list(media.get("flags", []))
+    if media.get("mode") == "typed":
+        extra.append("typed_fallback")
+    if extra:
+        analysis = {**analysis, "flags": [*analysis.get("flags", []), *extra]}
+        if "no_speech_detected" in extra:
+            analysis["thin"] = True
     _append_turn(
         db,
         interview,
         "student",
         answer,
-        {"analysis": analysis, "topic_id": question.meta.get("topic_id")},
+        {
+            "analysis": analysis,
+            "topic_id": question.meta.get("topic_id"),
+            "answers_sequence": question.sequence,
+            "media": media,
+        },
+    )
+    audit.record(
+        db,
+        institution_id=principal.institution_id,
+        actor_id=principal.user_id,
+        action="interview.answer_recorded",
+        target_type="interview",
+        target_id=interview.id,
+        request_id=request_id,
+        details={
+            "question_sequence": question.sequence,
+            "mode": media.get("mode"),
+            "stt_engine": (media.get("stt") or {}).get("engine"),
+            "sha256": media.get("sha256"),
+            "flags": extra,
+        },
     )
     all_turns = to_turns(interview_turns(db, interview.id))
     nxt = engine.next_question(
@@ -722,3 +752,48 @@ def display_name(db: Session, user_id: uuid.UUID) -> str:
 
 def result_for(db: Session, submission_id: uuid.UUID) -> Result | None:
     return db.scalar(select(Result).where(Result.submission_id == submission_id))
+
+
+def open_question(db: Session, interview: Interview) -> InterviewTurn | None:
+    turns = interview_turns(db, interview.id)
+    if interview.state != "in_progress" or not turns:
+        return None
+    last = turns[-1]
+    return last if last.speaker == "examiner" else None
+
+
+def record_device_check(
+    db: Session,
+    principal: Principal,
+    interview: Interview,
+    check: dict[str, Any],
+    request_id: str | None,
+) -> None:
+    media = dict(interview.media or {})
+    entry = {**check, "at": now().isoformat()}
+    media["device_checks"] = [*media.get("device_checks", []), entry][-10:]
+    if check.get("consent"):
+        media.setdefault("consented_at", entry["at"])
+    interview.media = media
+    audit.record(
+        db,
+        institution_id=principal.institution_id,
+        actor_id=principal.user_id,
+        action="interview.device_check",
+        target_type="interview",
+        target_id=interview.id,
+        request_id=request_id,
+        details={k: check.get(k) for k in ("camera", "microphone", "consent")},
+    )
+
+
+def bump_no_speech_retry(interview: Interview, question_sequence: int) -> int:
+    """Count re-record requests per question; returns the new count."""
+    media = dict(interview.media or {})
+    retries = dict(media.get("no_speech_retries", {}))
+    key = str(question_sequence)
+    count = int(retries.get(key, 0)) + 1
+    retries[key] = count
+    media["no_speech_retries"] = retries
+    interview.media = media
+    return count

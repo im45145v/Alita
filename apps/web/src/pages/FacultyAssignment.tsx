@@ -180,7 +180,7 @@ export default function FacultyAssignment({
             <span>Due {formatDate(a.due_at, true)}</span>
             {a.viva_required && (
               <Badge tone="accent">
-                AI viva · {a.viva_question_count} questions
+                Video viva · {a.viva_question_count} questions
               </Badge>
             )}
           </span>

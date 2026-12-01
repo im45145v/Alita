@@ -17,7 +17,7 @@ import { RubricView } from "./FacultyAssignment";
 
 const STEPS = [
   { key: "submitted", label: "Submitted" },
-  { key: "viva", label: "AI viva" },
+  { key: "viva", label: "Video viva" },
   { key: "review", label: "Faculty review" },
   { key: "released", label: "Result released" },
 ];
@@ -155,21 +155,22 @@ export default function StudentAssignment({ id }: { id: string }) {
             (s.status === "viva_pending" ||
               s.status === "viva_in_progress") && (
               <Card className="cta-card">
-                <h3>Your AI viva is ready</h3>
+                <h3>Your video viva is ready</h3>
                 <p>
-                  {a.viva_question_count} questions based on your own
-                  submission. Answer in your own words, with specifics: sources,
-                  numbers, and the decisions you made. Thin or generic answers
-                  trigger follow-up questions. Your faculty reviews the full
-                  transcript.
+                  {a.viva_question_count} recorded questions based on your own
+                  submission. You will need a camera and microphone (a quick
+                  device check comes first). Answer on camera in your own words,
+                  with specifics: sources, numbers, and the decisions you made.
+                  Thin answers trigger follow-up questions. Your faculty watches
+                  the recording alongside the transcript.
                 </p>
                 <button
                   className="btn btn-primary"
                   onClick={() => navigate(`/viva/${s.id}`)}
                 >
                   {s.status === "viva_in_progress"
-                    ? "Resume viva"
-                    : "Start viva"}
+                    ? "Resume video viva"
+                    : "Start video viva"}
                 </button>
               </Card>
             )}

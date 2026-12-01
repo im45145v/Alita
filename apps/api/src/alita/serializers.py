@@ -106,6 +106,24 @@ def document(d: Document, include_text: bool = False) -> dict[str, Any]:
     return data
 
 
+def _public_media(interview_id: Any, t: InterviewTurn) -> dict[str, Any] | None:
+    media = (t.meta or {}).get("media")
+    if t.speaker != "student" or not isinstance(media, dict):
+        return None
+    stt = media.get("stt") or {}
+    out: dict[str, Any] = {
+        "mode": media.get("mode"),
+        "stt_engine": stt.get("engine"),
+        "stt_model": stt.get("model"),
+        "fallback_reason": media.get("fallback_reason"),
+    }
+    if media.get("storage_key"):
+        out["recording_url"] = (
+            f"/api/v1/interviews/{interview_id}/turns/{t.sequence}/recording"
+        )
+    return out
+
+
 def turns_for(
     rows: list[InterviewTurn], include_analysis: bool
 ) -> list[dict[str, Any]]:
@@ -116,11 +134,28 @@ def turns_for(
             "speaker": t.speaker,
             "content": t.content,
             "created_at": iso(t.created_at),
+            "media": _public_media(t.interview_id, t),
         }
         if include_analysis:
             meta = dict(t.meta or {})
+            if isinstance(meta.get("media"), dict):
+                meta["media"] = {
+                    k: v for k, v in meta["media"].items() if k != "storage_key"
+                }
             item["meta"] = meta
         out.append(item)
+    return out
+
+
+def _interview_media(media: dict[str, Any], staff: bool) -> dict[str, Any]:
+    checks = media.get("device_checks") or []
+    out: dict[str, Any] = {
+        "consented_at": media.get("consented_at"),
+        "device_checked": bool(checks),
+    }
+    if staff:
+        out["last_device_check"] = checks[-1] if checks else None
+        out["no_speech_retries"] = media.get("no_speech_retries", {})
     return out
 
 
@@ -138,6 +173,7 @@ def interview(db: Session, i: Interview, include_analysis: bool) -> dict[str, An
         "completed_at": iso(i.completed_at),
         "summary": i.summary if include_analysis else None,
         "plan": i.plan if include_analysis else None,
+        "media": _interview_media(i.media or {}, include_analysis),
         "turns": turns_for(rows, include_analysis),
     }
 

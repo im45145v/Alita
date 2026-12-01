@@ -5,8 +5,12 @@
 > `/assignments` (create, detail, rubric, publish, close, submissions,
 > analytics), `/assignments/{id}/submissions` (multipart upload),
 > `/submissions/{id}` (+ `/evaluate`, `/decisions`, `/release`, `/interview`),
-> `/interviews/{id}/answers`, and `/admin/{overview,audit,members}`. See the
-> live OpenAPI at `/docs`. The remaining routes below are still proposals.
+> `/interviews/{id}/answers` (typed fallback), the video viva routes
+> (`/media/capabilities`, `/interviews/{id}/device-check`,
+> `/interviews/{id}/video-answers` multipart,
+> `/interviews/{id}/turns/{seq}/recording` and `/turns/{seq}/speech`; see
+> ADR 0004), and `/admin/{overview,audit,members}`. See the live OpenAPI at
+> `/docs`. The remaining routes below are still proposals.
 
 ## Conventions
 

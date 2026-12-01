@@ -31,9 +31,20 @@ services:
       AI_MODEL: ${AI_MODEL:-}
       AI_ALLOW_REMOTE: ${AI_ALLOW_REMOTE:-false}
       SEED_DEMO: ${SEED_DEMO:-true}
+      # Video viva: free local engines only (faster-whisper STT, Piper voice).
+      # Models are fetched once from public Hugging Face repos into a volume.
+      MEDIA_FETCH_MODELS: ${MEDIA_FETCH_MODELS:-true}
+      MODEL_DIR: /data/models
+      STT_ENGINE: ${STT_ENGINE:-auto}
+      WHISPER_MODEL: ${WHISPER_MODEL:-base.en}
+      TTS_ENGINE: ${TTS_ENGINE:-auto}
+      PIPER_VOICE: ${PIPER_VOICE:-en_US-lessac-medium}
+      MAX_VIDEO_MB: ${MAX_VIDEO_MB:-150}
+      MAX_ANSWER_SECONDS: ${MAX_ANSWER_SECONDS:-180}
     command: ["sh", "/app/start.sh"]
     volumes:
       - api_storage:/data/storage
+      - api_models:/data/models
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -50,7 +61,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-      start_period: 10s
+      # First boot downloads ~210 MB of open models.
+      start_period: 300s
 
   web:
     build:
@@ -83,4 +95,5 @@ services:
 volumes:
   postgres_data:
   api_storage:
+  api_models:
   web_node_modules:
