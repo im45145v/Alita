@@ -8,6 +8,7 @@ import {
   answerItems,
   clipState,
   clock,
+  flagMoment,
   flagTarget,
   hasTimestamps,
   nextSpeed,
@@ -34,9 +35,8 @@ const MEDIA_FLAG_LABEL: Record<string, string> = {
 /** A flag's label, with its moment in the clip only when there is a clip
  * to play (a deleted or failed recording has none). */
 function flagText(f: VivaFlag, playable: boolean): string {
-  return f.offset_s != null && playable
-    ? `${f.label} at ${clock(f.offset_s)}`
-    : f.label;
+  const moment = playable ? flagMoment(f) : "";
+  return moment ? `${f.label} ${moment}` : f.label;
 }
 
 function MediaBadges({ turn }: { turn: Turn }) {

@@ -188,8 +188,12 @@ Tests: `test_extended_answer_cap_is_enforced_on_the_server`,
 
 - **Fix:** `media/signals.py` measures the median frame-to-frame change of
   small grey thumbnails about 1 s apart. Below 0.4 gives `video_static`
-  (high).
-- **Test:** `test_c1_still_photo_feed_is_flagged`.
+  (high). The longest run of near-identical frames (2 s or more) is stored
+  as `static_from_s`/`static_to_s` so faculty can open the clip there; the
+  same is done for the longest silent stretch and the longest stretch with
+  no face.
+- **Test:** `test_c1_still_photo_feed_is_flagged`; the stretch finding in
+  `test_signal_offsets.py`.
 - **Residual:** a _video_ loop or an OBS feed of a real person moves, so it
   is not caught (T1).
 

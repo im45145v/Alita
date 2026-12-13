@@ -158,6 +158,49 @@ describe("VivaReviewPanel", () => {
     expect(container.querySelectorAll(".flag-list button")).toHaveLength(2);
   });
 
+  it("shows a flagged stretch as a range and jumps to its start", () => {
+    render({
+      ...interview,
+      review_flags: [
+        {
+          sequence: 2,
+          code: "no_speech_detected",
+          label: "No speech detected",
+          offset_s: 42,
+          offset_end_s: 70,
+        },
+        {
+          sequence: 2,
+          code: "video_static",
+          label: "Picture barely changes",
+          offset_s: 12,
+          offset_end_s: 30.5,
+        },
+      ],
+    });
+    const listed = [...container.querySelectorAll(".flag-list button")].map(
+      (b) => b.textContent,
+    );
+    expect(listed).toEqual([
+      "#2 · No speech detected 0:42 to 1:10",
+      "#2 · Picture barely changes 0:12 to 0:30",
+    ]);
+    // The answer's own chips show the same range.
+    expect(item(2).querySelector(".flag-chips")?.textContent).toContain(
+      "No speech detected 0:42 to 1:10",
+    );
+    const video = container.querySelector("video")!;
+    act(() =>
+      (
+        container.querySelector(".flag-list button") as HTMLButtonElement
+      ).click(),
+    );
+    act(() => {
+      video.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(video.currentTime).toBe(42);
+  });
+
   it("highlights the sentence being spoken", () => {
     render();
     const video = container.querySelector("video")!;

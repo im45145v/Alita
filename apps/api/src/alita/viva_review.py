@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from alita.accommodations import typed_by_accommodation
+from alita.media.signals import silence_raised_flag
 from alita.models import AuditLog, InterviewTurn
 from alita.viva_checks import aware
 
@@ -47,16 +48,42 @@ REFUSAL_CODES = {
 }
 
 
-def _offset(code: str, media: dict[str, Any]) -> float | None:
-    """Where in the clip the signal points, when the data says so."""
-    if not media.get("storage_key"):
+# Signals whose measured stretch of the clip is stored as a
+# ``<prefix>_from_s`` / ``<prefix>_to_s`` pair in ``media.signals``.
+_STRETCH_SIGNALS = {
+    "face_not_visible": "face_missing",
+    "no_speech_detected": "silence",
+    "video_static": "static",
+}
+
+
+def _seconds(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return None
+    return round(float(value), 2) if value >= 0 else None
+
+
+def _moment(code: str, media: dict[str, Any]) -> tuple[float | None, float | None]:
+    """Where in the clip the signal points (start, end), when the data says
+    so. The end is None for a single moment or for answers analysed before
+    end times were stored."""
+    if not media.get("storage_key"):
+        return None, None
     if code == "check_code_not_heard":
-        return 0.0  # the code is said first, at the start of the clip
-    if code == "face_not_visible":
-        value = (media.get("signals") or {}).get("face_missing_from_s")
-        return round(float(value), 2) if isinstance(value, int | float) else None
-    return None
+        return 0.0, None  # the code is said first, at the start of the clip
+    prefix = _STRETCH_SIGNALS.get(code)
+    if prefix is None:
+        return None, None
+    signals = media.get("signals") or {}
+    if code == "no_speech_detected" and not silence_raised_flag(signals):
+        # Speech-to-text heard no words in a clip with sound: the longest
+        # pause is not what the flag is about, so it carries no time.
+        return None, None
+    start = _seconds(signals.get(f"{prefix}_from_s"))
+    if start is None:
+        return None, None
+    end = _seconds(signals.get(f"{prefix}_to_s"))
+    return start, end if end is not None and end > start else None
 
 
 def answer_codes(turn: InterviewTurn) -> list[str]:
@@ -122,19 +149,22 @@ def interview_flags(
 
     Each item has ``sequence`` (the answer turn, or None when a refused clip
     belongs to a question that was never answered), ``code``, ``label`` and
-    ``offset_s`` (seconds into the clip, or None)."""
+    ``offset_s`` (seconds into the clip, or None) and ``offset_end_s`` (where
+    the flagged stretch ends, or None for a single moment)."""
     out: list[dict[str, Any]] = []
     for t in sorted(turns, key=lambda t: t.sequence):
         if t.speaker != "student":
             continue
         media = (t.meta or {}).get("media") or {}
         for code in answer_codes(t):
+            start, end = _moment(code, media)
             out.append(
                 {
                     "sequence": t.sequence,
                     "code": code,
                     "label": VIVA_FLAG_LABELS[code],
-                    "offset_s": _offset(code, media),
+                    "offset_s": start,
+                    "offset_end_s": end,
                 }
             )
     for code, at, question_seq in refusals or []:
@@ -144,6 +174,7 @@ def interview_flags(
                 "code": code,
                 "label": VIVA_FLAG_LABELS[code],
                 "offset_s": None,
+                "offset_end_s": None,
             }
         )
     out.sort(

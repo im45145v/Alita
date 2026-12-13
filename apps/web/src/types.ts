@@ -165,7 +165,15 @@ export interface RecordingSignals {
   peak_dbfs: number | null;
   face_checked: boolean;
   face_visible_ratio: number | null;
+  /** Longest stretch with no face, seconds into the clip. */
   face_missing_from_s?: number | null;
+  face_missing_to_s?: number | null;
+  /** Longest stretch with almost no speech energy. */
+  silence_from_s?: number | null;
+  silence_to_s?: number | null;
+  /** Longest stretch in which the picture barely changes. */
+  static_from_s?: number | null;
+  static_to_s?: number | null;
   frames_sampled: number;
   multiple_faces_frames: number;
 }
@@ -330,6 +338,9 @@ export interface VivaFlag {
   label: string;
   /** Seconds into the answer's clip the signal points at, when known. */
   offset_s: number | null;
+  /** Where the flagged stretch ends, when the signal covers a stretch.
+   * Missing on answers analysed before end times were stored. */
+  offset_end_s?: number | null;
 }
 
 export interface ResultView {
