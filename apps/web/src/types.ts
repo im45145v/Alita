@@ -222,8 +222,26 @@ export interface Turn {
   };
 }
 
+/** The recording notice at viva consent, from the institution's retention
+ * policy on the server. recording_days null means recordings are kept. */
+export interface RecordingNotice {
+  id: string;
+  recording_days: number | null;
+  what: string;
+  who: string;
+  how_long: string;
+}
+
+/** The part of the notice stored with the student's consent. */
+export type AgreedNotice = Pick<
+  RecordingNotice,
+  "id" | "recording_days" | "how_long"
+>;
+
 export interface InterviewMedia {
   consented_at: string | null;
+  /** The notice shown when the student consented; null for older consent. */
+  agreed_notice?: AgreedNotice | null;
   device_checked: boolean;
   last_device_check?: {
     camera: boolean;
@@ -291,6 +309,8 @@ export interface Interview {
     /** Days kept after the result is released; null means kept. */
     retention_days: number | null;
   };
+  /** What to show at the consent step now (the institution's policy). */
+  recording_notice?: RecordingNotice;
   /** Staff only: answer-level viva signals, computed on the server. */
   review_flags?: VivaFlag[] | null;
 }

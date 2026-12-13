@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  agreedSummary,
   daysError,
   deletedNote,
   parseDays,
@@ -70,5 +71,16 @@ describe("recording retention wording", () => {
       }),
     ).toContain("deleted on 1 Jun 2027");
     expect(studentRecordingNote({ interview: null, result: null })).toBeNull();
+  });
+});
+
+describe("agreedSummary", () => {
+  it("says what the student agreed to", () => {
+    expect(agreedSummary({ recording_days: 365 })).toBe(
+      "deleted 365 days after release",
+    );
+    expect(agreedSummary({ recording_days: null })).toBe(
+      "kept until the institution deletes them",
+    );
   });
 });

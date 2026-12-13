@@ -414,6 +414,16 @@ Alita holds. `alita.retention` deletes them on a per-institution schedule:
   nothing. The playback endpoint returns 410 for a deleted recording, and
   only after the usual owner-or-course-faculty check, so another institution
   still gets 404 and learns nothing.
+- **Notice at consent.** The interview payload carries `recording_notice`
+  (what is recorded, who can watch it, and how long it is kept), built on the
+  server from the session's institution policy (`retention.consent_notice`),
+  never from the client. The device check must send back the notice id it
+  showed (`keep` or `days:N`; 422 if missing); if the policy changed
+  meanwhile it is refused with 409 and nothing is stored. The first consent stores the notice
+  (`interviews.media.agreed_notice`: id, days, sentence shown) and later
+  checks never replace it; each consenting device check's audit row
+  (`interview.device_check`) also carries the notice id. The purge still
+  applies the current policy, not the one a student agreed to.
 - **Not covered yet.** No built-in scheduler (operators run the command
   from cron), no erasure request or legal hold, no retention for uploaded
   documents, examiner voice cache, logs or backups, and deleted files on

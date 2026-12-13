@@ -61,6 +61,13 @@ def _start(login: Any) -> tuple[TestClient, TestClient, dict[str, Any]]:
     return faculty, student, {"sub": sub, "interview": interview}
 
 
+def _notice_id(student: TestClient, interview_id: str) -> str:
+    """The recording notice the page shows, which consent must name."""
+    got = student.get(f"/api/v1/interviews/{interview_id}")
+    assert got.status_code == 200, got.text
+    return str(got.json()["recording_notice"]["id"])
+
+
 def _check(student: TestClient, interview_id: str, consent: bool = True) -> Any:
     return student.post(
         f"/api/v1/interviews/{interview_id}/device-check",
@@ -69,6 +76,7 @@ def _check(student: TestClient, interview_id: str, consent: bool = True) -> Any:
             "microphone": True,
             "mic_level_ok": True,
             "consent": consent,
+            "notice_id": _notice_id(student, interview_id),
         },
     )
 

@@ -66,6 +66,16 @@ export function purgeSummary(p: PurgeCounts, dryRun: boolean): string {
   return parts.join(", ");
 }
 
+/** Short form of the notice a student agreed to, for the faculty review
+ * line: "deleted 365 days after release". */
+export function agreedSummary(notice: {
+  recording_days: number | null;
+}): string {
+  if (notice.recording_days === null)
+    return "kept until the institution deletes them";
+  return `deleted ${notice.recording_days} days after release`;
+}
+
 /** What a student is told about their own viva recordings, or null when
  * there is nothing to say (no recordings deleted and no policy). */
 export function studentRecordingNote(sub: {

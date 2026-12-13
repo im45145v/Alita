@@ -17,7 +17,13 @@ from alita.deps import CurrentPrincipal, DbSession, Principal, not_found
 from alita.media import stt as stt_mod
 from alita.media import tts as tts_mod
 from alita.media.probe import ProbeError, probe
-from alita.models import Assignment, Interview, InterviewTurn, Submission
+from alita.models import (
+    Assignment,
+    Institution,
+    Interview,
+    InterviewTurn,
+    Submission,
+)
 from alita.permissions import Perm
 from alita.storage import get_store
 from alita.viva_checks import (
@@ -139,6 +145,15 @@ class DeviceCheck(BaseModel):
     microphone_label: str | None = Field(default=None, max_length=200)
     resolution: str | None = Field(default=None, max_length=40)
     user_agent: str | None = Field(default=None, max_length=300)
+    # The recording notice the student read (``recording_notice.id`` of the
+    # interview). Required: it must match the institution's notice now, so
+    # what is stored with the consent is what was shown.
+    notice_id: str = Field(min_length=1, max_length=40)
+
+
+NOTICE_CHANGED = (
+    "Your institution's recording notice has changed. Read it again before you consent."
+)
 
 
 @router.post("/interviews/{interview_id}/device-check")
@@ -159,8 +174,16 @@ def device_check(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "Consent to recording is required for the video viva",
         )
+    notice = retention.consent_notice(db.get(Institution, principal.institution_id))
+    if body.notice_id != notice["id"]:
+        raise HTTPException(status.HTTP_409_CONFLICT, NOTICE_CHANGED)
     services.record_device_check(
-        db, principal, interview, body.model_dump(), _rid(request)
+        db,
+        principal,
+        interview,
+        body.model_dump(),
+        _rid(request),
+        agreed_notice=retention.agreed_notice(notice),
     )
     db.commit()
     return serializers.interview(db, interview, include_analysis=False)
