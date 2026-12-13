@@ -36,6 +36,7 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from alita import oidc
 from alita.config import settings
 from alita.models import (
     AccountSetupToken,
@@ -174,6 +175,7 @@ def plan(db: Session, institution_id: uuid.UUID, rows: list[RowPlan]) -> None:
     }
     emails = [r.email for r in rows if r.email]
     users = {u.email: u for u in db.scalars(select(User).where(User.email.in_(emails)))}
+    signs_in_with_sso = oidc.linked_users(db, [u.id for u in users.values()])
     user_ids = [u.id for u in users.values()]
     memberships: dict[uuid.UUID, list[Membership]] = {}
     for m in db.scalars(
@@ -275,7 +277,7 @@ def plan(db: Session, institution_id: uuid.UUID, rows: list[RowPlan]) -> None:
                     row.notes.append(
                         f"Name on file is {user.display_name}; it stays as is."
                     )
-                if user.password_hash is None:
+                if user.password_hash is None and user.id not in signs_in_with_sso:
                     row.notes.append("Account not set up yet.")
                 row.new_courses = (
                     [

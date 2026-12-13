@@ -135,6 +135,78 @@ class AccountSetupToken(Base):
     )
 
 
+class IdentityProvider(Base):
+    """An institution's OpenID Connect sign-in (Google Workspace, Microsoft
+    Entra ID, Okta, Keycloak and so on).
+
+    Rows are added by the platform operator with ``python -m alita.sso``,
+    not by institution admins: whoever controls the provider can sign in as
+    anyone on the institution's roster. The client secret is never stored;
+    ``client_secret_env`` names the environment variable that holds it.
+    """
+
+    __tablename__ = "identity_providers"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    slug: Mapped[str] = mapped_column(String(80), unique=True)
+    display_name: Mapped[str] = mapped_column(String(120))
+    issuer: Mapped[str] = mapped_column(String(300))
+    client_id: Mapped[str] = mapped_column(String(300))
+    client_secret_env: Mapped[str] = mapped_column(String(120))
+    # Lower-case email domains this provider may sign in for.
+    email_domains: Mapped[list[str]] = mapped_column(JsonType, default=list)
+    # Accept the ID token's email without an email_verified claim. Only for
+    # an issuer that belongs to one organisation (for example a single
+    # Microsoft Entra tenant), which leaves email_verified out.
+    trust_email: Mapped[bool] = mapped_column(Boolean, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = _created()
+
+
+class ExternalIdentity(Base):
+    """Links a provider's stable subject to an Alita user. Created the first
+    time a rostered person signs in with their institution."""
+
+    __tablename__ = "external_identities"
+    __table_args__ = (UniqueConstraint("provider_id", "subject"),)
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    provider_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("identity_providers.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    subject: Mapped[str] = mapped_column(String(255))
+    email: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = _created()
+    last_login_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class OidcLoginState(Base):
+    """One sign-in attempt between the redirect to the provider and its
+    callback. Only hashes of the state and the browser binding are kept;
+    the nonce and PKCE verifier live for minutes and are used once."""
+
+    __tablename__ = "oidc_login_states"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    provider_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("identity_providers.id", ondelete="CASCADE"), index=True
+    )
+    state_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    browser_hash: Mapped[str] = mapped_column(String(64))
+    nonce: Mapped[str] = mapped_column(String(100))
+    code_verifier: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 class LoginAttempt(Base):
     """Persisted login attempts for throttling (survives restarts, shared by
     API workers). Pre-authentication, so not tenant-scoped; keyed by the
@@ -511,6 +583,8 @@ TENANT_REFERENCES: tuple[tuple[str, str, str], ...] = (
     ("score_decisions", "evaluation_run_id", "evaluation_runs"),
     ("results", "submission_id", "submissions"),
     ("results", "evaluation_run_id", "evaluation_runs"),
+    ("external_identities", "provider_id", "identity_providers"),
+    ("oidc_login_states", "provider_id", "identity_providers"),
 )
 
 

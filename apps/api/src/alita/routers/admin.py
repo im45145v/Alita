@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
-from alita import audit, roster, serializers, throttle
+from alita import audit, oidc, roster, serializers, throttle
 from alita.deps import DbSession, Principal, require
 from alita.models import Assignment, AuditLog, Membership, OrgUnit, Submission, User
 from alita.permissions import ROLE_LABELS, Perm
@@ -109,6 +109,7 @@ def members(
         .order_by(Membership.role_code, User.display_name)
     ).all()
     recent = throttle.recent_failures(db, [u.email for u, _ in rows])
+    linked = oidc.linked_users(db, [u.id for u, _ in rows])
     return [
         {
             "id": str(u.id),
@@ -119,7 +120,10 @@ def members(
             "role_code": m.role_code,
             "external_ref": m.external_ref,
             "status": m.status,
-            "account": "active" if u.password_hash else "setup_pending",
+            "account": (
+                "active" if u.password_hash or u.id in linked else "setup_pending"
+            ),
+            "sso": u.id in linked,
         }
         for u, m in rows
     ]
@@ -272,6 +276,12 @@ def new_setup_link(
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             "This person has already set a password, so a setup link isn't needed.",
+        )
+    if oidc.linked_users(db, [user.id]):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This person signs in with their institution account, so a setup "
+            "link isn't needed.",
         )
     token, expires = roster.issue_setup_token(
         db,

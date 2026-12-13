@@ -33,6 +33,8 @@ class Settings:
     max_answer_seconds: int
     web_base_url: str
     setup_link_ttl_hours: int
+    oidc_redirect_uri: str
+    oidc_allow_http: bool
 
     @property
     def is_production(self) -> bool:
@@ -41,6 +43,9 @@ class Settings:
 
 def load_settings() -> Settings:
     origins = os.getenv("WEB_ORIGINS", "http://localhost:5173")
+    web_base_url = (os.getenv("WEB_BASE_URL") or origins.split(",")[0].strip()).rstrip(
+        "/"
+    )
     return Settings(
         database_url=os.getenv(
             "DATABASE_URL",
@@ -72,10 +77,15 @@ def load_settings() -> Settings:
         max_video_mb=int(os.getenv("MAX_VIDEO_MB", "150")),
         max_answer_seconds=int(os.getenv("MAX_ANSWER_SECONDS", "180")),
         # Where account setup links point. Defaults to the first web origin.
-        web_base_url=(
-            os.getenv("WEB_BASE_URL") or origins.split(",")[0].strip()
-        ).rstrip("/"),
+        web_base_url=web_base_url,
         setup_link_ttl_hours=int(os.getenv("SETUP_LINK_TTL_HOURS", "168")),
+        # Where an institution's sign-in provider sends people back. The web
+        # server proxies /api to the API, so by default it is on the web
+        # origin; register exactly this address with the provider.
+        oidc_redirect_uri=os.getenv("OIDC_REDIRECT_URI")
+        or f"{web_base_url}/api/v1/auth/oidc/callback",
+        # Providers must use HTTPS. Plain HTTP only for a local test provider.
+        oidc_allow_http=_bool("OIDC_ALLOW_HTTP", False),
     )
 
 

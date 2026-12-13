@@ -1,3 +1,4 @@
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -5,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from alita import audit, roster, throttle
+from alita import audit, oidc, roster, throttle
 from alita.config import settings
 from alita.deps import SESSION_COOKIE, CurrentPrincipal, DbSession
 from alita.models import (
@@ -107,17 +108,7 @@ def login(
         db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
     throttle.record(db, email, client, succeeded=True)
-    token = new_session_token()
-    expires = datetime.now(UTC) + timedelta(hours=settings.session_ttl_hours)
-    db.add(
-        AuthSession(
-            user_id=user.id,
-            institution_id=membership.institution_id,
-            token_hash=hash_token(token),
-            expires_at=expires,
-            user_agent=(request.headers.get("user-agent") or "")[:300],
-        )
-    )
+    start_session(db, request, response, user.id, membership.institution_id)
     audit.record(
         db,
         institution_id=membership.institution_id,
@@ -126,6 +117,28 @@ def login(
         request_id=getattr(request.state, "request_id", None),
     )
     db.commit()
+    return {"ok": True}
+
+
+def start_session(
+    db: DbSession,
+    request: Request,
+    response: Response,
+    user_id: uuid.UUID,
+    institution_id: uuid.UUID,
+) -> None:
+    """Add a session row and set its cookie. The caller commits."""
+    token = new_session_token()
+    expires = datetime.now(UTC) + timedelta(hours=settings.session_ttl_hours)
+    db.add(
+        AuthSession(
+            user_id=user_id,
+            institution_id=institution_id,
+            token_hash=hash_token(token),
+            expires_at=expires,
+            user_agent=(request.headers.get("user-agent") or "")[:300],
+        )
+    )
     response.set_cookie(
         SESSION_COOKIE,
         token,
@@ -135,7 +148,6 @@ def login(
         samesite="lax",
         path="/",
     )
-    return {"ok": True}
 
 
 @router.post("/logout")
@@ -213,6 +225,7 @@ def _setup_target(
         or member is None
         or user.status != "active"
         or user.password_hash is not None
+        or oidc.linked_users(db, [user.id])
     ):
         throttle.record(db, SETUP_THROTTLE_KEY, client, succeeded=False)
         db.commit()

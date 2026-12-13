@@ -36,6 +36,45 @@ subject)`, never email alone.
 - Require MFA according to approved risk policy for privileged roles and
   administrative operations; exact requirement remains unresolved.
 
+### Institution sign-in with OpenID Connect (built)
+
+- Authorization Code flow with PKCE (S256), a 256-bit `state`, a nonce, and
+  exact `redirect_uri`. Alita is a confidential client; the client secret is
+  read from an environment variable named per provider and never stored in
+  the database.
+- `state` is bound to the browser that started the sign-in by an HttpOnly,
+  SameSite=Lax cookie scoped to `/api/v1/auth/oidc` (only hashes of both are
+  stored). A callback link opened in another browser is refused, which stops
+  login CSRF. Each attempt lasts 10 minutes and is single use.
+- Discovery `issuer` must equal the configured issuer. Every provider URL
+  must be HTTPS (plain HTTP only with `OIDC_ALLOW_HTTP` outside production,
+  for a local test provider).
+- ID token: RSA signature (RS256/384/512) checked against the provider's
+  JWKS (keys under 2048 bits ignored; one refetch on an unknown `kid` for key
+  rotation; `none`, HMAC and other algorithms refused), then `iss`, `aud`
+  (and `azp` when there are several audiences), `exp`, `iat` (2 minutes'
+  skew) and `nonce`. Implemented with the standard library (modular
+  exponentiation and a byte-for-byte comparison of the full PKCS #1 v1.5
+  encoding), checked against OpenSSL signatures.
+- Accounts are never created by sign-in. The first sign-in links
+  `(provider, subject)` to an existing user only when the email is verified
+  (`email_verified`, or `trust_email` for a single-organisation issuer), its
+  domain is one of the provider's domains, and the user has an active
+  membership at the provider's institution. Later sign-ins follow the
+  subject, not the email. The session is always for the provider's
+  institution.
+- Linking revokes any unused setup link for that person, and setup links
+  can't be issued or used for an account that has signed in with SSO, so an
+  admin can't set a password on an account in use.
+- Providers are added, enabled and disabled only by the platform operator
+  (`python -m alita.sso`), because whoever controls a provider can sign in
+  as anyone on that institution's roster. Each email domain maps to one
+  provider. Every change and every sign-in, linked or refused, is audited
+  with a reason code; tokens and secrets are never logged.
+- Not yet: SAML, MFA, requiring SSO instead of passwords for an
+  institution, checking Google's `hd` claim, back-channel logout, and an
+  admin screen for providers with domain verification.
+
 ### Roster import and account setup links (built)
 
 - Only `members.manage` (institution admin) can import. Import grants

@@ -16,6 +16,7 @@ from alita.routers.admin import router as admin_router
 from alita.routers.assignments import router as assignments_router
 from alita.routers.auth import router as auth_router
 from alita.routers.review import router as review_router
+from alita.routers.sso import router as sso_router
 from alita.routers.submissions import router as submissions_router
 from alita.routers.viva_media import router as viva_media_router
 
@@ -31,6 +32,7 @@ app.add_middleware(
 )
 app.include_router(health_router)
 app.include_router(auth_router)
+app.include_router(sso_router)
 app.include_router(assignments_router)
 app.include_router(submissions_router)
 app.include_router(admin_router)

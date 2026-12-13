@@ -43,6 +43,8 @@ services:
       MAX_ANSWER_SECONDS: ${MAX_ANSWER_SECONDS:-180}
       WEB_BASE_URL: ${WEB_BASE_URL:-http://localhost:5173}
       SETUP_LINK_TTL_HOURS: ${SETUP_LINK_TTL_HOURS:-168}
+      # Institution sign-in: add each provider's secret variable here too.
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
       # Login throttling keys on the client address. The web proxy forwards it
       # in X-Forwarded-For; trust that header only from the proxy. Here the API
       # port is bound to 127.0.0.1 so only the local proxy can reach it. In
