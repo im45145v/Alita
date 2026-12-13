@@ -97,7 +97,7 @@ isolation, engine and real-browser happy-path tests.
 **Deliberately deferred:** a live two-way video call with an AI examiner
 (LiveKit), identity verification against an ID photo, multilingual /
 Hinglish STT, SSO, RLS hardening, object storage and malware scanning,
-recording retention jobs, background transcription queue, LMS integration,
+recording retention jobs, LMS integration,
 billing, OCR, and LLM calibration. See the next priorities below.
 
 ### Why recorded turn-by-turn, not a live call (yet)
@@ -177,8 +177,9 @@ rate, and student dispute rate.
    kappa, from the decisions faculty already record. Still to do: a blind
    calibration set, since faculty currently see the AI's marks before
    deciding.)
-3. **Video viva at scale:** move transcription to a background worker
-   (ADR 0003's reserved `workers/`), a faculty "review queue" with 2x
+3. **Video viva at scale:** (Done: an optional background worker on a
+   PostgreSQL job queue transcribes and checks answers outside the upload
+   request, with retries, ADR 0005.) Next: a faculty "review queue" with 2x
    playback and jump-to-flag, recording retention policies, a multilingual
    Whisper model, an ID-photo check at viva start (consented), and a live
    escalation slot for high-risk cases. A live AI examiner call (LiveKit,

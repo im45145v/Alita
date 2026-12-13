@@ -155,6 +155,9 @@ flowchart TB
 - **Operational implication:** Keep this optional until job volume and
   reliability requirements are known; never make Redis the canonical
   business/audit store.
+- **Current state:** viva answer processing uses the PostgreSQL option
+  (`background_jobs` table, `SELECT ... FOR UPDATE SKIP LOCKED`, an optional
+  `worker` Compose service behind the `queue` profile). See ADR 0005.
 
 ## Operational controls
 

@@ -15,7 +15,9 @@ Phase 0 establishes a small, single-repository foundation:
 The API is a modular monolith. PostgreSQL 16 is the system database; its image
 includes pgvector and the initial Alembic migration enables the extension.
 Redis and object storage are intentionally deferred until a confirmed workflow
-requires them.
+requires them. Slow per-answer viva work can run in a background worker
+(`python -m alita.worker`, same API package and image) that claims jobs from
+a PostgreSQL table with `SKIP LOCKED`; see ADR 0005.
 
 The `/health/live` endpoint reports that the API process is responsive.
 `/health/ready` also executes a database query, so it only reports ready when

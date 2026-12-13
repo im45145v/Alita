@@ -231,6 +231,20 @@ export interface InterviewMedia {
     at: string;
   } | null;
   no_speech_retries?: Record<string, number>;
+  /** Queue mode: an uploaded answer waiting for the background worker. */
+  processing?: {
+    job_id: string;
+    question_sequence: number;
+    queued_at: string | null;
+  } | null;
+  /** What became of the last queued answer. */
+  answer_outcome?: {
+    job_id: string;
+    question_sequence: number;
+    status:
+      "accepted" | "no_speech" | "no_stt" | "missing" | "failed" | "superseded";
+    message: string | null;
+  } | null;
 }
 
 export interface MediaCapabilities {
@@ -248,6 +262,7 @@ export interface MediaCapabilities {
   };
   max_answer_seconds: number;
   max_video_mb: number;
+  answer_processing?: "inline" | "background";
   remote_ai: boolean;
 }
 

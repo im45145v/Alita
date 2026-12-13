@@ -8,7 +8,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from fastapi import HTTPException, status
 from sqlalchemy import delete, func, select
@@ -733,9 +733,26 @@ def _append_turn(
     return turn
 
 
+class Actor(Protocol):
+    """Who an action is recorded against: a signed-in ``Principal``, or the
+    student on whose behalf the background worker finishes an answer."""
+
+    @property
+    def institution_id(self) -> uuid.UUID: ...
+
+    @property
+    def user_id(self) -> uuid.UUID: ...
+
+
+@dataclass(frozen=True)
+class WorkerActor:
+    institution_id: uuid.UUID
+    user_id: uuid.UUID
+
+
 def answer_interview(
     db: Session,
-    principal: Principal,
+    principal: Actor,
     interview: Interview,
     answer: str,
     engine: AIEngine,
@@ -1001,10 +1018,17 @@ def lock_interview(db: Session, interview_id: uuid.UUID) -> Interview | None:
 
 
 def recording_seen_before(db: Session, interview: Interview, sha256: str) -> bool:
-    """Exact same bytes already uploaded for any answer in this assessment."""
+    """Exact same bytes already uploaded for any answer in this assessment,
+    including answers still waiting for the background worker."""
     submission = db.get(Submission, interview.submission_id)
     if submission is None:
         return False
+    from alita import jobs
+    from alita.viva_answers import KIND as VIVA_ANSWER_JOB
+
+    for job in jobs.pending(db, interview.institution_id, VIVA_ANSWER_JOB):
+        if (job.payload or {}).get("upload_sha256") == sha256:
+            return True
     interview_ids = list(
         db.scalars(
             select(Interview.id)
