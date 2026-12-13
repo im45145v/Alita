@@ -1,5 +1,7 @@
 """Bulk roster import and account setup links."""
 
+import secrets
+
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -8,6 +10,9 @@ from alita.main import app
 from alita.models import AccountSetupToken, AuditLog, Membership, UnitMembership, User
 
 ADMIN = "admin@dim.edu"
+# Made per run so no password-like literal sits in the repository.
+NEW_PASSWORD = secrets.token_urlsafe(12)
+OTHER_PASSWORD = secrets.token_urlsafe(12)
 CSV = (
     "Email,Name,Role,Courses,Roll Number\n"
     "isha@dim.edu,Isha Kapoor,student,SM-401;PGP-2025-A,PGP25A101\n"
@@ -89,14 +94,14 @@ def test_import_creates_accounts_enrolments_and_setup_links(
     assert check.json()["display_name"] == "Isha Kapoor"
     done = anon.post(
         "/api/v1/auth/setup-password",
-        json={"token": token, "password": "kulhad-chai-2026"},
+        json={"token": token, "password": NEW_PASSWORD},
     )
     assert done.status_code == 200, done.text
     student = TestClient(app)
     assert (
         student.post(
             "/api/v1/auth/login",
-            json={"email": "isha@dim.edu", "password": "kulhad-chai-2026"},
+            json={"email": "isha@dim.edu", "password": NEW_PASSWORD},
         ).status_code
         == 200
     )
@@ -106,7 +111,7 @@ def test_import_creates_accounts_enrolments_and_setup_links(
     # The link is single use.
     again = anon.post(
         "/api/v1/auth/setup-password",
-        json={"token": token, "password": "another-password-1"},
+        json={"token": token, "password": OTHER_PASSWORD},
     )
     assert again.status_code == 410
 
