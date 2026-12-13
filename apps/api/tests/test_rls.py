@@ -1,0 +1,119 @@
+"""Row-level security wiring that can be checked without PostgreSQL. The
+policies themselves are tested in test_rls_postgres.py."""
+
+import dataclasses
+import importlib.util
+import logging
+import uuid
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from alita import config, main, rls
+from alita.models import Base
+
+MIGRATION = (
+    Path(__file__).resolve().parents[1]
+    / "alembic"
+    / "versions"
+    / "0010_row_level_security.py"
+)
+
+
+def test_every_tenant_table_is_listed_for_row_level_security() -> None:
+    # A new table with institution_id must be added to rls.TENANT_TABLES and
+    # get RLS, a tenant_isolation policy and grants in its own migration.
+    tenant_tables = {
+        t.name for t in Base.metadata.tables.values() if "institution_id" in t.c
+    }
+    assert tenant_tables == set(rls.TENANT_TABLES)
+
+
+def test_migration_covers_the_tables_and_keeps_evidence_append_only() -> None:
+    spec = importlib.util.spec_from_file_location("rls_migration", MIGRATION)
+    assert spec and spec.loader
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    assert set(migration.TENANT_TABLES) == set(rls.TENANT_TABLES)
+    # Every table gets an explicit grant decision except alembic_version.
+    assert set(migration.GRANTS) == set(Base.metadata.tables)
+    for table in (
+        "audit_logs",
+        "criterion_recommendations",
+        "interview_turns",
+        "score_decisions",
+    ):
+        assert migration.GRANTS[table] == "SELECT, INSERT"
+    assert migration.GRANTS["identity_providers"] == "SELECT"
+    # Newer tables: least privilege for what the API and worker do.
+    assert migration.GRANTS["learning_goals"] == "SELECT, INSERT, UPDATE"
+    assert migration.GRANTS["criterion_learning_goals"] == "SELECT, INSERT, DELETE"
+    assert migration.GRANTS["background_jobs"] == "SELECT, INSERT, UPDATE"
+    assert migration.GRANTS["institutions"] == "SELECT, UPDATE (configuration)"
+    assert migration.down_revision == "0009_background_jobs"
+
+
+def test_worker_scope_applies_whether_or_not_rls_is_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_rls(monkeypatch, False)
+    tenant = uuid.uuid4()
+    with Session(create_engine("sqlite://")) as db:
+        rls.bind(db, user_id=uuid.uuid4())  # no-op while disabled
+        rls.scope_to_institution(db, tenant)
+        context = rls.context(db)
+        assert context["institution_id"] == str(tenant)
+        # Nothing else carries over: one institution, no person.
+        assert {k: v for k, v in context.items() if k != "institution_id"} == {
+            key: "" for key in rls.SETTINGS if key != "institution_id"
+        }
+
+
+def _set_rls(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
+    monkeypatch.setattr(
+        config, "settings", dataclasses.replace(config.settings, db_rls=on)
+    )
+
+
+def test_bind_does_nothing_unless_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_rls(monkeypatch, False)
+    with Session(create_engine("sqlite://")) as db:
+        rls.bind(db, institution_id=uuid.uuid4())
+        assert rls.context(db) == {}
+        with pytest.raises(ValueError, match="Unknown RLS setting"):
+            rls.bind(db, institution=uuid.uuid4())
+
+    _set_rls(monkeypatch, True)
+    tenant = uuid.uuid4()
+    with Session(create_engine("sqlite://")) as db:
+        rls.bind(db, institution_id=tenant, user_id=None)
+        assert rls.context(db) == {"institution_id": str(tenant), "user_id": ""}
+        # Not PostgreSQL: nothing is sent, queries still work.
+        db.connection()
+        rls.bind(db, session_token_hash="abc")
+        assert rls.context(db)["session_token_hash"] == "abc"
+
+
+def test_startup_check_is_silent_unless_enabled(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def no_database() -> None:
+        raise AssertionError("must not connect")
+
+    _set_rls(monkeypatch, False)
+    monkeypatch.setattr(main, "get_engine", no_database)
+    # Alembic's logging setup (in the PostgreSQL tests) disables loggers that
+    # existed before it ran.
+    monkeypatch.setattr(main.logger, "disabled", False)
+    with caplog.at_level(logging.INFO):
+        main.check_row_level_security()
+    assert not [r for r in caplog.records if r.getMessage().startswith("rls_")]
+
+    _set_rls(monkeypatch, True)
+    monkeypatch.setattr(main, "get_engine", lambda: create_engine("sqlite://"))
+    with caplog.at_level(logging.INFO):
+        main.check_row_level_security()
+    errors = [r for r in caplog.records if r.getMessage() == "rls_not_enforced"]
+    assert errors and errors[0].problems == ["the database is not PostgreSQL"]

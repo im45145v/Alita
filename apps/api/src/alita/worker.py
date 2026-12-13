@@ -7,6 +7,13 @@ copies to process more answers at once; ``SKIP LOCKED`` keeps them apart.
 
 ``python -m alita.worker --once`` processes everything that is due and exits
 (for tests, cron or a one-off drain).
+
+With PostgreSQL row-level security the worker connects as ``alita_app``,
+like the API, with ``DB_RLS=true``. It finds work only through the claim
+and stale-job functions of migration 0010, which return a job's id and
+institution, and scopes every session that touches a job to that job's
+institution first (``alita.rls.scope_to_institution``), so the handler's
+queries see one institution's rows only.
 """
 
 from __future__ import annotations
@@ -25,7 +32,7 @@ from types import FrameType
 from sqlalchemy import update
 from sqlalchemy.orm import Session, sessionmaker
 
-from alita import jobs
+from alita import jobs, rls
 from alita.config import settings
 from alita.models import BackgroundJob
 
@@ -45,6 +52,7 @@ def _default_factory() -> sessionmaker[Session]:
 def _record_failure(
     factory: sessionmaker[Session],
     job_id: uuid.UUID,
+    institution_id: uuid.UUID,
     error: str,
     *,
     permanent: bool = False,
@@ -52,6 +60,7 @@ def _record_failure(
     """Store the error in a fresh transaction; run the failure hook if the
     job is out of attempts. Returns the job's new status."""
     with factory() as db:
+        rls.scope_to_institution(db, institution_id)
         job = db.get(BackgroundJob, job_id)
         if job is None:
             return jobs.FAILED
@@ -79,6 +88,7 @@ def heartbeat_seconds() -> float:
 def _heartbeat(
     factory: sessionmaker[Session],
     job_id: uuid.UUID,
+    institution_id: uuid.UUID,
     worker_id: str,
     stop: threading.Event,
     every: float,
@@ -92,7 +102,10 @@ def _heartbeat(
     while not stop.wait(every):
         try:
             with factory() as db:
-                db.execute(
+                # Under row-level security an unscoped UPDATE would match
+                # nothing and the job would silently go stale.
+                rls.scope_to_institution(db, institution_id)
+                result = db.execute(
                     update(BackgroundJob)
                     .where(
                         BackgroundJob.id == job_id,
@@ -103,24 +116,37 @@ def _heartbeat(
                     .execution_options(synchronize_session=False)
                 )
                 db.commit()
+            if getattr(result, "rowcount", 1) != 1 and not stop.is_set():
+                log.warning("heartbeat for job %s matched no running job", job_id)
         except Exception:
             log.warning("heartbeat for job %s failed", job_id, exc_info=True)
 
 
 def execute(factory: sessionmaker[Session], db: Session, job: BackgroundJob) -> str:
     """Run one claimed job. Its effects and its completion commit together."""
-    job_id, kind = job.id, job.kind
+    job_id, kind, institution_id = job.id, job.kind, job.institution_id
     handler = jobs.handler_for(kind)
     if handler is None:
         db.rollback()
         log.error("job %s has unknown kind %r", job_id, kind)
         return _record_failure(
-            factory, job_id, f"no handler for job kind {kind!r}", permanent=True
+            factory,
+            job_id,
+            institution_id,
+            f"no handler for job kind {kind!r}",
+            permanent=True,
         )
     beat_stop = threading.Event()
     beat = threading.Thread(
         target=_heartbeat,
-        args=(factory, job_id, job.locked_by or "", beat_stop, heartbeat_seconds()),
+        args=(
+            factory,
+            job_id,
+            institution_id,
+            job.locked_by or "",
+            beat_stop,
+            heartbeat_seconds(),
+        ),
         name=f"heartbeat-{job_id}",
         daemon=True,
     )
@@ -132,7 +158,9 @@ def execute(factory: sessionmaker[Session], db: Session, job: BackgroundJob) -> 
     except Exception as exc:
         db.rollback()
         log.exception("job %s (%s) failed", job_id, kind)
-        return _record_failure(factory, job_id, f"{type(exc).__name__}: {exc}")
+        return _record_failure(
+            factory, job_id, institution_id, f"{type(exc).__name__}: {exc}"
+        )
     finally:
         beat_stop.set()
         beat.join(timeout=30)
@@ -147,10 +175,22 @@ def recover_stale(
     now: datetime | None = None,
 ) -> int:
     """Put jobs whose worker vanished back in the queue (or fail them for
-    good if they are out of attempts). Returns how many were recovered."""
+    good if they are out of attempts). Returns how many were recovered.
+
+    Each job is recovered in its own transaction scoped to its institution,
+    so the failure hook writes under that institution only."""
+    cutoff = (now or jobs.utcnow()) - stale_after
     with factory() as db:
-        stale = jobs.stale_jobs(db, stale_after, now=now)
-        for job in stale:
+        refs = jobs.stale_job_refs(db, cutoff)
+        db.commit()
+    recovered = 0
+    for job_id, institution_id in refs:
+        with factory() as db:
+            rls.scope_to_institution(db, institution_id)
+            job = jobs.lock_stale(db, job_id, cutoff)
+            if job is None:
+                db.commit()  # finished or taken by another worker meanwhile
+                continue
             error = f"worker {job.locked_by or 'unknown'} stopped before finishing"
             log.warning("recovering stale job %s: %s", job.id, error)
             final = jobs.fail(db, job, error, now=now)
@@ -161,8 +201,9 @@ def recover_stale(
                         handler.on_failure(db, job, error)
                 except Exception:
                     log.exception("failure hook for job %s raised", job.id)
-        db.commit()
-        return len(stale)
+            db.commit()
+            recovered += 1
+    return recovered
 
 
 def run_once(
@@ -218,6 +259,23 @@ def run_forever(
     log.info("worker %s stopped", worker_id)
 
 
+def check_row_level_security(factory: sessionmaker[Session]) -> None:
+    """Like the API's startup check: with DB_RLS on, log whether PostgreSQL
+    enforces it for the role this worker connects as."""
+    if not rls.enabled():
+        return
+    try:
+        with factory() as db:
+            problems = rls.enforcement_problems(db.connection())
+    except Exception as exc:  # a check must not stop the worker
+        log.error("rls_check_failed", extra={"error_type": type(exc).__name__})
+        return
+    if problems:
+        log.error("rls_not_enforced", extra={"problems": problems})
+    else:
+        log.info("rls_enforced")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m alita.worker", description=__doc__.split("\n")[0]
@@ -250,6 +308,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             settings.job_mode,
         )
     factory = _default_factory()
+    check_row_level_security(factory)
     worker_id = worker_name()
     stale_after = timedelta(seconds=args.stale_after)
     if args.once:

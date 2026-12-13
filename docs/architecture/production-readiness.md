@@ -51,20 +51,20 @@ remain open (see README "Not production-ready yet").
 
 ## Release gates
 
-| Gate                                | Required evidence                                                                                                          | Status              |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| Identity and session security       | Approved OIDC/local-auth policy; login, refresh rotation, logout/revocation, account-linking and expiry tests              | **Blocked**         |
-| Authorization and tenant boundaries | Permission matrix, server-side scope checks, negative cross-tenant/cross-student tests, PostgreSQL RLS under app role      | **Blocked**         |
-| Privileged administration           | Delegation ceilings, support-data separation, time-bounded grants, security audit                                          | **Blocked**         |
-| Database                            | Non-owner app role, migrations, RLS tests, secrets, backup and restore evidence                                            | **Blocked**         |
-| Files and documents                 | Quarantine, file/ZIP limits, malware scan, parser isolation, retention/deletion tests                                      | **Not implemented** |
-| AI and RAG                          | Prompt-injection, vector isolation, output schema/evidence validation, provider privacy, cost limits, human approval tests | **Not implemented** |
-| Realtime voice                      | Scoped short-lived room tokens, authorization, reconnection/failure tests, consent/retention decision                      | **Not implemented** |
-| Evaluation and grades               | Immutable AI recommendation, human modification audit, unauthorized approval denial, authorized release                    | **Not implemented** |
-| Production runtime                  | Production images (no dev server/reload), TLS, non-root, private dependencies, secret manager, network policy              | **Blocked**         |
-| Operations and resilience           | SLOs, alerting, rate limits, capacity tests, dependency failure recovery, DR tabletop and restore test                     | **Blocked**         |
-| Privacy and governance              | Data map, consent, retention/erasure, residency, provider agreements, risk owner and incident plan                         | **Blocked**         |
-| Security verification               | ASVS level selected and verified; independent penetration test; AI red-team and privacy review                             | **Not started**     |
+| Gate                                | Required evidence                                                                                                                                         | Status              |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| Identity and session security       | Approved OIDC/local-auth policy; login, refresh rotation, logout/revocation, account-linking and expiry tests                                             | **Blocked**         |
+| Authorization and tenant boundaries | Permission matrix, server-side scope checks, negative cross-tenant/cross-student tests, PostgreSQL RLS under app role                                     | **Blocked**         |
+| Privileged administration           | Delegation ceilings, support-data separation, time-bounded grants, security audit                                                                         | **Blocked**         |
+| Database                            | Non-owner app role, migrations, RLS tests, secrets, backup and restore evidence (role `alita_app` and RLS built, opt-in, tested on local PostgreSQL only) | **Partial**         |
+| Files and documents                 | Quarantine, file/ZIP limits, malware scan, parser isolation, retention/deletion tests                                                                     | **Not implemented** |
+| AI and RAG                          | Prompt-injection, vector isolation, output schema/evidence validation, provider privacy, cost limits, human approval tests                                | **Not implemented** |
+| Realtime voice                      | Scoped short-lived room tokens, authorization, reconnection/failure tests, consent/retention decision                                                     | **Not implemented** |
+| Evaluation and grades               | Immutable AI recommendation, human modification audit, unauthorized approval denial, authorized release                                                   | **Not implemented** |
+| Production runtime                  | Production images (no dev server/reload), TLS, non-root, private dependencies, secret manager, network policy                                             | **Blocked**         |
+| Operations and resilience           | SLOs, alerting, rate limits, capacity tests, dependency failure recovery, DR tabletop and restore test                                                    | **Blocked**         |
+| Privacy and governance              | Data map, consent, retention/erasure, residency, provider agreements, risk owner and incident plan                                                        | **Blocked**         |
+| Security verification               | ASVS level selected and verified; independent penetration test; AI red-team and privacy review                                                            | **Not started**     |
 
 ## Minimum production deployment criteria
 

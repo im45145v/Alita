@@ -39,6 +39,7 @@ class Settings:
     worker_poll_seconds: float
     job_stale_seconds: int
     job_max_attempts: int
+    db_rls: bool
 
     @property
     def queue_jobs(self) -> bool:
@@ -103,6 +104,10 @@ def load_settings() -> Settings:
         # treated as abandoned (the worker died) and is retried.
         job_stale_seconds=int(os.getenv("JOB_STALE_SECONDS", "600")),
         job_max_attempts=int(os.getenv("JOB_MAX_ATTEMPTS", "3")),
+        # Set the per-transaction tenant context that PostgreSQL row-level
+        # security reads. Turn on together with connecting as the non-owner
+        # role alita_app (see README); off changes nothing.
+        db_rls=_bool("DB_RLS", False),
     )
 
 

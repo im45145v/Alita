@@ -22,6 +22,11 @@ services:
       context: ./apps/api
     environment: &api-environment
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-alita}:${POSTGRES_PASSWORD:-alita_local_dev}@db:5432/${POSTGRES_DB:-alita}
+      # Optional row-level security (README): set API_DATABASE_URL to the
+      # alita_app role. Migrations and the seed keep the owner's URL above;
+      # the API and the worker switch to API_DATABASE_URL when it is set.
+      API_DATABASE_URL: ${API_DATABASE_URL:-}
+      DB_RLS: ${DB_RLS:-false}
       WEB_ORIGINS: http://localhost:5173
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       STORAGE_DIR: /data/storage
@@ -93,7 +98,7 @@ services:
       WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-1.0}
       JOB_STALE_SECONDS: ${JOB_STALE_SECONDS:-600}
       JOB_MAX_ATTEMPTS: ${JOB_MAX_ATTEMPTS:-3}
-    command: ["python", "-m", "alita.worker"]
+    command: ["sh", "/app/worker.sh"]
     volumes:
       - api_storage:/data/storage
       - api_models:/data/models

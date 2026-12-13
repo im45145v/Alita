@@ -411,6 +411,16 @@ Proposed shared-database controls:
 6. Keep application authorization checks on every route; RLS is not sufficient
    for role/assignment/student ownership rules.
 
+**Built (migration 0010, opt-in with `DB_RLS=true` and the role
+`alita_app`):** see "Row-level security as built" in
+`docs/security/security-architecture.md` for the policies, grants and the
+pre-authentication trade-offs. A new tenant table must be added to
+`alita.rls.TENANT_TABLES`, and its migration must enable row level security,
+create the `tenant_isolation` policy and grant `alita_app` what it needs.
+The background worker also runs as `alita_app`; it claims and recovers jobs
+through two `SECURITY DEFINER` functions on `background_jobs` that return only
+a job's id and institution, then scopes itself to that institution.
+
 RLS provides no protection from superuser/migration credentials or unprotected
 object URLs. Keep privileged credentials separate; sign object access only
 after authorization, with short expiry and exact object/version scope.
@@ -436,7 +446,9 @@ after authorization, with short expiry and exact object/version scope.
   `FOR UPDATE SKIP LOCKED`, and is operational state rather than evidence, so
   it is not append-only. Pending answers never touch `interview_turns`; the
   turn is appended once, when processing finishes (ADR 0005). Old rows are
-  not purged yet.
+  not purged yet. Under row-level security (migration 0010) the worker
+  claims through `alita_claim_job()` and finds abandoned jobs through
+  `alita_stale_jobs()`.
 
 ## Unresolved database decisions
 

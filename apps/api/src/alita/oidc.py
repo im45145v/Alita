@@ -34,6 +34,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from alita import rls
 from alita.config import settings
 from alita.models import (
     AccountSetupToken,
@@ -214,8 +215,12 @@ def start(
 ) -> tuple[str, str]:
     """Record a new attempt. Returns the provider URL to send the browser to
     and the secret for the browser-binding cookie."""
+    # The attempt belongs to the provider's institution (row-level security).
+    # Bound first so a failure below can still be audited there.
+    rls.bind(db, institution_id=provider.institution_id)
     found = endpoints(provider.issuer)
-    # Anyone can start a sign-in, so old attempts are cleared as we go.
+    # Anyone can start a sign-in, so old attempts are cleared as we go
+    # (under row-level security, this institution's old attempts).
     db.execute(
         delete(OidcLoginState).where(OidcLoginState.expires_at < now() - STATE_TTL)
     )
@@ -353,11 +358,16 @@ def _aware(value: datetime) -> datetime:
 def take_state(
     db: Session, state: str, browser: str | None
 ) -> tuple[OidcLoginState, IdentityProvider]:
+    state_hash = hash_token(state)
+    # Under row-level security only the attempt with this hash is visible.
+    rls.bind(db, oidc_state_hash=state_hash)
     row = db.scalar(
-        select(OidcLoginState).where(OidcLoginState.state_hash == hash_token(state))
+        select(OidcLoginState).where(OidcLoginState.state_hash == state_hash)
     )
     if row is None:
         raise SignInError("expired", "unknown state")
+    # From here the request acts within the attempt's institution.
+    rls.bind(db, institution_id=row.institution_id)
     if row.used_at is not None or _aware(row.expires_at) <= now():
         raise SignInError("expired", "state used or expired")
     # The state must come back to the browser that started the sign-in, so a
@@ -460,6 +470,9 @@ def resolve_user(
         user = db.scalar(select(User).where(User.email == email))
         if user is None:
             raise SignInError("not_on_roster", "no account with this email")
+        # The provider vouched for this person: they may see their own
+        # setup links in other institutions, to revoke them below.
+        rls.bind(db, user_id=user.id)
         if db.scalar(
             select(ExternalIdentity.id).where(
                 ExternalIdentity.provider_id == provider.id,

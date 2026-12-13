@@ -8,6 +8,7 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from alita import rls
 from alita.database import get_db
 from alita.models import AuthSession, Institution, Membership, User
 from alita.permissions import Perm, permissions_for
@@ -48,9 +49,11 @@ def get_principal(request: Request, db: DbSession) -> Principal:
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not signed in")
-    session = db.scalar(
-        select(AuthSession).where(AuthSession.token_hash == hash_token(token))
-    )
+    token_hash = hash_token(token)
+    # Under row-level security only the session row whose hash we present
+    # is visible until the institution is known.
+    rls.bind(db, session_token_hash=token_hash)
+    session = db.scalar(select(AuthSession).where(AuthSession.token_hash == token_hash))
     now = datetime.now(UTC)
     if (
         session is None
@@ -58,6 +61,9 @@ def get_principal(request: Request, db: DbSession) -> Principal:
         or _aware(session.expires_at) <= now
     ):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired")
+    # Every later query in this request is scoped to the session's
+    # institution (and this person, for their own memberships elsewhere).
+    rls.bind(db, institution_id=session.institution_id, user_id=session.user_id)
     # Mutating requests must carry a custom header; browsers cannot send it
     # cross-site without a CORS pre-flight we do not allow (CSRF defence in
     # addition to the SameSite=Lax cookie).

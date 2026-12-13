@@ -10,6 +10,8 @@ _SAFE_FIELDS = (
     "http_method",
     "http_status",
     "duration_ms",
+    # Startup check of PostgreSQL row-level security: role and table names.
+    "problems",
 )
 
 

@@ -6,6 +6,13 @@ of worker processes can share the table without taking the same job. On
 SQLite (tests) the claim falls back to a guarded ``UPDATE ... WHERE status =
 'queued'``, which is enough for one process.
 
+With PostgreSQL row-level security the worker connects as ``alita_app``
+and sees no job until it knows the job's institution. On PostgreSQL the
+claim and the search for abandoned jobs therefore go through two
+``SECURITY DEFINER`` functions (migration 0010) that return only a job's id
+and institution; the session is then scoped to that institution
+(:func:`alita.rls.scope_to_institution`) before the job row is read.
+
 Lifecycle: ``queued`` -> ``running`` -> ``done``; a handler error puts the job
 back to ``queued`` with an exponential backoff until ``max_attempts`` is
 reached, then ``failed``. A job left ``running`` longer than the stale
@@ -20,9 +27,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
+from alita import rls
 from alita.config import settings
 from alita.models import BackgroundJob
 
@@ -72,6 +80,17 @@ def enqueue(
     return job
 
 
+_CLAIM = text(
+    "SELECT job_id, job_institution_id "
+    "FROM alita_claim_job(:worker, CAST(:kinds AS text[]), :at)"
+)
+_STALE = text("SELECT job_id, job_institution_id FROM alita_stale_jobs(:cutoff)")
+
+
+def _is_postgres(db: Session) -> bool:
+    return db.get_bind().dialect.name == "postgresql"
+
+
 def claim(
     db: Session,
     worker_id: str,
@@ -80,38 +99,62 @@ def claim(
     now: datetime | None = None,
 ) -> BackgroundJob | None:
     """Take the oldest due job and mark it running. Commits the claim so
-    other workers see it at once; returns ``None`` when nothing is due."""
+    other workers see it at once; returns ``None`` when nothing is due.
+    Leaves ``db`` scoped to the job's institution."""
     moment = now or utcnow()
-    query = (
-        select(BackgroundJob.id)
-        .where(BackgroundJob.status == QUEUED, BackgroundJob.run_after <= moment)
-        .order_by(BackgroundJob.run_after, BackgroundJob.created_at)
-        .limit(1)
-    )
-    if kinds:
-        query = query.where(BackgroundJob.kind.in_(kinds))
-    if db.get_bind().dialect.name == "postgresql":
-        query = query.with_for_update(skip_locked=True)
-    job_id = db.scalar(query)
-    if job_id is None:
-        db.commit()  # end the read transaction
-        return None
-    claimed = db.execute(
-        update(BackgroundJob)
-        .where(BackgroundJob.id == job_id, BackgroundJob.status == QUEUED)
-        .values(
-            status=RUNNING,
-            attempts=BackgroundJob.attempts + 1,
-            locked_at=moment,
-            locked_by=worker_id[:120],
-            updated_at=moment,
+    if _is_postgres(db):
+        # SKIP LOCKED inside alita_claim_job: concurrent workers never wait
+        # for or share a job, and alita_app needs no cross-tenant SELECT.
+        row = db.execute(
+            _CLAIM,
+            {
+                "worker": worker_id[:120],
+                "kinds": list(kinds) if kinds else None,
+                "at": moment,
+            },
+        ).first()
+        db.commit()
+        if row is None:
+            return None
+        job_id, institution_id = row
+    else:
+        query = (
+            select(BackgroundJob.id, BackgroundJob.institution_id)
+            .where(BackgroundJob.status == QUEUED, BackgroundJob.run_after <= moment)
+            .order_by(BackgroundJob.run_after, BackgroundJob.created_at)
+            .limit(1)
         )
-        .execution_options(synchronize_session=False)
-    )
-    db.commit()
-    if getattr(claimed, "rowcount", 0) != 1:
-        return None  # another process won the race (SQLite path only)
-    return db.get(BackgroundJob, job_id, populate_existing=True)
+        if kinds:
+            query = query.where(BackgroundJob.kind.in_(kinds))
+        found = db.execute(query).first()
+        if found is None:
+            db.commit()  # end the read transaction
+            return None
+        job_id, institution_id = found
+        claimed = db.execute(
+            update(BackgroundJob)
+            .where(BackgroundJob.id == job_id, BackgroundJob.status == QUEUED)
+            .values(
+                status=RUNNING,
+                attempts=BackgroundJob.attempts + 1,
+                locked_at=moment,
+                locked_by=worker_id[:120],
+                updated_at=moment,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        if getattr(claimed, "rowcount", 0) != 1:
+            return None  # another process won the race
+    rls.scope_to_institution(db, institution_id)
+    job = db.get(BackgroundJob, job_id, populate_existing=True)
+    if job is None:
+        # Claimed but unreadable: never carry on as if the queue were empty.
+        raise RuntimeError(
+            f"claimed job {job_id} but cannot read it as institution "
+            f"{institution_id}; check the role's grants on background_jobs"
+        )
+    return job
 
 
 def complete(db: Session, job: BackgroundJob, *, now: datetime | None = None) -> None:
@@ -144,18 +187,34 @@ def fail(
     return False
 
 
-def stale_jobs(
-    db: Session, stale_after: timedelta, *, now: datetime | None = None
-) -> list[BackgroundJob]:
-    """Running jobs claimed longer ago than ``stale_after``, locked for this
-    transaction so two workers don't recover the same one."""
-    cutoff = (now or utcnow()) - stale_after
+def stale_job_refs(db: Session, cutoff: datetime) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    """(job id, institution id) of running jobs claimed before ``cutoff``.
+    Only identifiers: each job is then locked and recovered in a session
+    scoped to its own institution (:func:`lock_stale`)."""
+    if _is_postgres(db):
+        rows = db.execute(_STALE, {"cutoff": cutoff}).all()
+    else:
+        rows = db.execute(
+            select(BackgroundJob.id, BackgroundJob.institution_id)
+            .where(BackgroundJob.status == RUNNING, BackgroundJob.locked_at < cutoff)
+            .order_by(BackgroundJob.locked_at)
+        ).all()
+    return [(row[0], row[1]) for row in rows]
+
+
+def lock_stale(
+    db: Session, job_id: uuid.UUID, cutoff: datetime
+) -> BackgroundJob | None:
+    """The job, locked for this transaction, if it is still running and
+    stale; ``None`` if another worker recovered it or it finished meanwhile."""
     query = select(BackgroundJob).where(
-        BackgroundJob.status == RUNNING, BackgroundJob.locked_at < cutoff
+        BackgroundJob.id == job_id,
+        BackgroundJob.status == RUNNING,
+        BackgroundJob.locked_at < cutoff,
     )
-    if db.get_bind().dialect.name == "postgresql":
+    if _is_postgres(db):
         query = query.with_for_update(skip_locked=True)
-    return list(db.scalars(query))
+    return db.scalar(query.execution_options(populate_existing=True))
 
 
 def pending(db: Session, institution_id: uuid.UUID, kind: str) -> list[BackgroundJob]:

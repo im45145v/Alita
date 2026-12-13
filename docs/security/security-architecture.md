@@ -168,6 +168,99 @@ Proposed shared PostgreSQL design:
    connection pool reuse, admin/service paths, and migrations with the same
    application DB identity used in production.
 
+### Row-level security as built (migration 0010, opt-in)
+
+Items 2, 3, 5 and 7 are built, for the API and the background worker, behind `DB_RLS=true` plus connecting as the
+role `alita_app` (README, "Database row-level security"). Without both,
+behaviour is unchanged.
+
+- **Policies.** Every table with `institution_id` (`alita.rls.TENANT_TABLES`;
+  a test fails if a new one is missing) has row level security enabled and a
+  `tenant_isolation` policy for all commands:
+  `institution_id = alita_current_institution()`, which reads
+  `current_setting('app.institution_id', true)`. Unset means no rows: missing
+  context fails closed.
+- **Role.** `alita_app` is created without login or password, owns nothing,
+  lacks `BYPASSRLS`, has no DDL, and gets explicit grants per table:
+  `SELECT, INSERT` only on `audit_logs`, `interview_turns`,
+  `score_decisions` and `criterion_recommendations` (matching the
+  append-only triggers), `SELECT` only on `identity_providers`, no `DELETE`
+  on `learning_goals` (retired, never deleted), `background_jobs` (never
+  purged by the application) or `users`, no `UPDATE` on
+  `criterion_learning_goals` (mappings are added and removed), and on
+  `institutions` only `SELECT` plus `UPDATE` of the `configuration` column
+  (assurance-of-learning thresholds). Nothing on `alembic_version`. No default privileges, so a new table is unreadable by
+  the API until its migration grants it.
+- **Not FORCEd.** The owner is the migration and operator identity: data
+  checks in migrations (0006), the demo seed and `python -m alita.sso` need
+  every institution's rows. The API must never connect as the owner when RLS
+  is wanted; the startup check logs `rls_not_enforced` if it does (also for a
+  superuser or a `BYPASSRLS` role).
+- **Context.** `alita.rls.bind` stores values on the request's SQLAlchemy
+  session and an `after_begin` listener applies them with
+  `set_config(..., true)` (`SET LOCAL`) at the start of every transaction, so
+  a handler that commits and continues keeps its scope and a pooled
+  connection never carries it to another request (tested with a one-slot
+  pool).
+- **Pre-authentication paths.** These need rows before an institution is
+  known. Rather than switching RLS off for those tables, narrow extra
+  policies (permissive, so each widens only its own case):
+  - `auth_sessions`, `account_setup_tokens`, `oidc_login_states`: a row is
+    visible only to a transaction that presents its token or state hash
+    (`app.session_token_hash`, `app.setup_token_hash`,
+    `app.oidc_state_hash`). Once found, the request binds that row's
+    institution.
+  - `app.user_id`, bound only after a password check, a valid setup link,
+    an ID token the provider signed, or a session: that person may read
+    their own memberships, provider links and setup links in any
+    institution, and revoke their own setup links. Login and `/auth/me`
+    need this because one person can belong to several institutions.
+  - `identity_providers`: enabled providers are readable by anyone. Discovery
+    by email domain and `/oidc/{slug}/start` happen before sign-in, and the
+    rows hold no secret (`client_secret_env` only names a variable).
+  - `audit_logs`: rows with no institution (failed or throttled logins) may
+    be inserted, and are visible to no institution.
+  - `institutions` is a global directory: readable by everyone
+    (`institution_directory`), but `own_institution_settings` lets an
+    `UPDATE` reach only the current institution's row.
+  - `users` and `login_attempts` are global and have no RLS.
+- **Background worker.** `python -m alita.worker` connects as `alita_app`
+  with `DB_RLS=true`, like the API, never as the owner. It has no request,
+  so it can't know an institution before it has a job. Two
+  `SECURITY DEFINER` functions, owned by the table owner and touching only
+  `background_jobs`, are its only way across institutions:
+  - `alita_claim_job(worker, kinds, at)` takes the oldest due job with
+    `FOR UPDATE SKIP LOCKED`, marks it running and returns only its id and
+    institution id.
+  - `alita_stale_jobs(cutoff)` returns only the id and institution id of
+    running jobs whose lock is older than the cutoff.
+
+  Both pin `search_path` to `pg_catalog, pg_temp` and schema-qualify the
+  table, `EXECUTE` is revoked from `PUBLIC` and granted to `alita_app`
+  only. The worker then calls `alita.rls.scope_to_institution` and does
+  everything else under `tenant_isolation`: reads the job and its payload,
+  runs the handler (transcription, the turn, the next question, the
+  evaluation), records failures and heartbeats, and recovers each stale job
+  in its own transaction scoped to that job's institution with a re-check
+  under `FOR UPDATE SKIP LOCKED`. A PostgreSQL test runs a queued viva
+  answer and another institution's job through the worker as `alita_app`
+  and checks that each handler sees only its own institution's rows. The
+  worker logs the same `rls_enforced` / `rls_not_enforced` check at start.
+  Queueing happens inside the student's upload request, so the job row is
+  written under that request's tenant context.
+
+- **Trade-offs and limits.** The tenant setting is set by the API, so RLS
+  protects against application bugs (a missing filter, a wrong id), not
+  against SQL injection or a compromised API process that could set
+  `app.institution_id` itself. An unfiltered query on `users` still sees
+  every account. Expired OIDC attempts are now cleaned up per institution.
+  The roster preview's "account not set up yet" note can't see a provider
+  link made at another institution. Any SQL running as `alita_app` can call
+  the two worker functions: it could claim jobs out of turn (delaying or
+  failing a student's answer) or learn which institutions have queued or
+  stale jobs, but it gets no payload and no other table. A separate worker
+  role would narrow this further; it is not built.
+
 Dedicated database-per-institution may be appropriate for contractual
 isolation or residency needs; that decision requires workload and cost
 analysis.
