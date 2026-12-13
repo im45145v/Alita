@@ -1,0 +1,188 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  agreementQuery,
+  agreementReading,
+  kappaLabel,
+  type AgreementMetrics,
+  type AgreementReport,
+} from "../agreement";
+import AiAgreement from "./AiAgreement";
+
+function metrics(over: Partial<AgreementMetrics> = {}): AgreementMetrics {
+  return {
+    decisions: 40,
+    exact_rate: 0.35,
+    within_10_rate: 0.78,
+    mean_abs_diff: 1.4,
+    mean_abs_diff_percent: 7.2,
+    mean_signed_diff: 0.6,
+    mean_signed_diff_percent: 3.1,
+    override_rate: 0.65,
+    kappa: 0.71,
+    kappa_buckets: "rubric_bands",
+    ...over,
+  };
+}
+
+function report(over: Partial<AgreementReport> = {}): AgreementReport {
+  return {
+    scope: "my_courses",
+    filters: { assignment_id: null, provider: null, model: null },
+    assignments: [{ id: "a1", title: "Term Project", course_code: "SM-401" }],
+    engines: [
+      {
+        provider: "heuristic",
+        model: "alita-heuristic-v1",
+        label: "Offline heuristic (alita-heuristic-v1)",
+        decisions: 40,
+      },
+    ],
+    overall: metrics(),
+    per_criterion: [
+      {
+        key: "analysis_evidence",
+        name: "Analysis",
+        ...metrics({ mean_signed_diff: 2.1, mean_signed_diff_percent: 8.4 }),
+      },
+      {
+        key: "communication",
+        name: "Communication",
+        ...metrics({ mean_signed_diff: -0.2, mean_signed_diff_percent: -2 }),
+      },
+    ],
+    per_engine: [
+      {
+        provider: "heuristic",
+        model: "alita-heuristic-v1",
+        label: "Offline heuristic (alita-heuristic-v1)",
+        ...metrics(),
+      },
+    ],
+    ...over,
+  };
+}
+
+const EMPTY: AgreementMetrics = {
+  decisions: 0,
+  exact_rate: null,
+  within_10_rate: null,
+  mean_abs_diff: null,
+  mean_abs_diff_percent: null,
+  mean_signed_diff: null,
+  mean_signed_diff_percent: null,
+  override_rate: null,
+  kappa: null,
+  kappa_buckets: null,
+};
+
+function respond(body: unknown) {
+  return Promise.resolve(
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }),
+  );
+}
+
+describe("agreementReading", () => {
+  it("names the criterion the AI leans on most", () => {
+    expect(agreementReading(report())).toBe(
+      "The AI was within 10% of faculty on 78% of marks; it tends to be generous on Analysis.",
+    );
+  });
+
+  it("says harsh, no lean, and early read where they apply", () => {
+    const harsh = report({
+      per_criterion: [
+        {
+          key: "c",
+          name: "Communication",
+          ...metrics({ mean_signed_diff_percent: -12 }),
+        },
+      ],
+    });
+    expect(agreementReading(harsh)).toContain("harsh on Communication");
+    const flat = report({
+      overall: metrics({ decisions: 6 }),
+      per_criterion: [
+        { key: "c", name: "C", ...metrics({ mean_signed_diff_percent: 4.9 }) },
+      ],
+    });
+    expect(agreementReading(flat)).toBe(
+      "The AI was within 10% of faculty on 78% of marks, with no clear lean towards generous or harsh marks. This is based on 6 decisions, so treat it as an early read.",
+    );
+    expect(
+      agreementReading(report({ overall: EMPTY, per_criterion: [] })),
+    ).toBeNull();
+  });
+
+  it("labels kappa and builds the filter query", () => {
+    expect(kappaLabel(null)).toBe("Not enough spread to measure");
+    expect(kappaLabel(0.71)).toBe("Substantial");
+    expect(kappaLabel(-0.1)).toBe("Worse than chance");
+    expect(agreementQuery({ assignment: "", engine: "" })).toBe("");
+    expect(
+      agreementQuery({
+        assignment: "a1",
+        engine: "openai_compatible\nqwen/7b",
+      }),
+    ).toBe("?assignment_id=a1&provider=openai_compatible&model=qwen%2F7b");
+  });
+});
+
+describe("AiAgreement page", () => {
+  let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it("shows headline tiles, the reading line, the table and the CSV link", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => respond(report()));
+    await act(async () => root.render(<AiAgreement />));
+    const text = container.textContent ?? "";
+    expect(text).toContain("AI agreement");
+    expect(
+      container.querySelector('[data-testid="agreement-reading"]')?.textContent,
+    ).toContain("generous on Analysis");
+    expect(text).toContain("Within 10% of faculty78%");
+    expect(text).toContain("Substantial on the rubric's four bands");
+    const rows = [...container.querySelectorAll("tbody tr")].map(
+      (r) => r.querySelector("td")?.textContent,
+    );
+    expect(rows).toContain("Analysis");
+    expect(rows).toContain("Communication");
+    expect(text).toContain("Generous by 2.1 marks (8.4% of max)");
+    const csv = [...container.querySelectorAll("a")].find(
+      (a) => a.textContent === "Download CSV",
+    );
+    expect(csv?.getAttribute("href")).toBe("/api/v1/analytics/agreement.csv");
+  });
+
+  it("explains the empty state when no decisions exist", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      respond(
+        report({
+          overall: EMPTY,
+          per_criterion: [],
+          per_engine: [],
+          engines: [],
+        }),
+      ),
+    );
+    await act(async () => root.render(<AiAgreement />));
+    const text = container.textContent ?? "";
+    expect(text).toContain("No faculty decisions to compare yet");
+    expect(container.querySelector(".stat-row")).toBeNull();
+    expect(text).toContain("Download CSV");
+  });
+});

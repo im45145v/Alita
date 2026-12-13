@@ -170,7 +170,11 @@ rate, and student dispute rate.
 2. **Calibrated AI scoring:** add a self-hosted LLM and embeddings (pgvector)
    for retrieval-grounded scoring, then calibrate against about 100
    faculty-graded MBA projects. Ship the LLM path only once agreement with
-   faculty beats the heuristic baseline.
+   faculty beats the heuristic baseline. (Done: the "AI agreement" report
+   measures that agreement per criterion and per engine, including weighted
+   kappa, from the decisions faculty already record. Still to do: a blind
+   calibration set, since faculty currently see the AI's marks before
+   deciding.)
 3. **Video viva at scale:** move transcription to a background worker
    (ADR 0003's reserved `workers/`), a faculty "review queue" with 2x
    playback and jump-to-flag, recording retention policies, a multilingual
