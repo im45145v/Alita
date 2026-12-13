@@ -162,10 +162,10 @@ rate, and student dispute rate.
 ## Next three priorities
 
 1. **Institutional SSO + tenant hardening:** OIDC (Google Workspace /
-   Microsoft Entra), PostgreSQL RLS with a
-   least-privilege app role, and composite tenant FKs. This unblocks any real
-   pilot with IT sign-off. (CSV roster import with setup links is done; SSO
-   will reuse its enrolment step.)
+   Microsoft Entra) and PostgreSQL RLS with a least-privilege app role. This
+   unblocks any real pilot with IT sign-off. (Done: CSV roster import with
+   setup links, which SSO will reuse for enrolment, and composite tenant
+   foreign keys.)
 2. **Calibrated AI scoring:** add a self-hosted LLM and embeddings (pgvector)
    for retrieval-grounded scoring, then calibrate against about 100
    faculty-graded MBA projects. Ship the LLM path only once agreement with

@@ -146,6 +146,9 @@ ruff check apps/api/src apps/api/tests
 ruff format --check apps/api/src apps/api/tests
 (cd apps/api && mypy src)                      # strict config lives in apps/api
 pytest apps/api/tests                          # API flow, video viva, isolation, auth, engine
+# Optional: the tenant keys through the real migrations, on an empty Postgres DB
+ALITA_TEST_PG_URL=postgresql+psycopg://alita:alita_local_dev@127.0.0.1:5432/alita_test \
+  pytest apps/api/tests/test_tenancy_postgres.py
 ```
 
 Backend tests run against SQLite so CI needs no database, and inject a fake
@@ -159,7 +162,7 @@ against PostgreSQL 16 with pgvector.
 This is a credible MVP, not a production deployment. Known gaps:
 
 - **SSO:** no OIDC/SAML yet (only local email + password). No MFA or self-service password reset. Imported accounts get a setup link that the admin copies and sends; Alita does not email it yet. An email that already has an account at another institution can't be imported (emails are global and login picks one institution), and the import error tells that admin the email is in use elsewhere.
-- **RLS:** tenant isolation is enforced in application code and covered by tests. PostgreSQL row-level security, a separate least-privilege DB role and composite tenant FKs are designed but not applied.
+- **RLS:** tenant isolation is enforced in application code and covered by tests. Composite tenant foreign keys make the database refuse any row that points at another institution's record. PostgreSQL row-level security and a separate least-privilege DB role are designed but not applied.
 - **Storage:** files go to local disk behind an `ObjectStore` interface. S3-compatible storage, signed URLs, malware scanning and retention/deletion jobs are not built. Scanned PDFs need OCR, which is not supported yet.
 - **AI:** the default engine is heuristic. LLM scoring is optional, only for self-hosted endpoints, and has not been calibrated against faculty marks. No embeddings or RAG yet (pgvector is installed but unused).
 - **Video viva:** recorded, turn-by-turn, not a live two-way call (LiveKit stays deferred, see ADR 0004). No identity verification (face matching against an ID photo) and no proctoring score. Face presence uses a classic Haar detector that misses side profiles and poor lighting, so it is a prompt to watch the clip, not evidence. STT is English-only (`base.en`); Hinglish and strong accents will transcribe less accurately. Recordings have no retention or deletion schedule yet, and transcription runs inline in the request (fine for a class, needs a worker queue at cohort scale).

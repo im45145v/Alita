@@ -16,6 +16,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Integer,
     String,
     Text,
@@ -475,3 +476,66 @@ class AuditLog(Base):
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
+
+
+# ---------------------------------------------------------------------------
+# Tenant-consistent references
+#
+# Every reference from one tenant-owned row to another also goes through a
+# composite foreign key on (institution_id, id). The database then refuses a
+# row that points at another institution's record, even if application code
+# has a bug. The single-column keys above stay as they are: they carry the
+# ON DELETE behaviour; the composite keys only check tenancy.
+# References to users stay single-column because users are global.
+
+TENANT_REFERENCES: tuple[tuple[str, str, str], ...] = (
+    ("organization_units", "parent_id", "organization_units"),
+    ("unit_memberships", "unit_id", "organization_units"),
+    ("assignments", "course_id", "organization_units"),
+    ("rubric_versions", "assignment_id", "assignments"),
+    ("rubric_criteria", "rubric_version_id", "rubric_versions"),
+    ("submissions", "assignment_id", "assignments"),
+    ("submission_versions", "submission_id", "submissions"),
+    ("documents", "submission_version_id", "submission_versions"),
+    ("document_chunks", "document_id", "documents"),
+    ("interviews", "submission_id", "submissions"),
+    ("interview_turns", "interview_id", "interviews"),
+    ("evaluation_runs", "submission_id", "submissions"),
+    ("evaluation_runs", "submission_version_id", "submission_versions"),
+    ("evaluation_runs", "rubric_version_id", "rubric_versions"),
+    ("evaluation_runs", "interview_id", "interviews"),
+    ("criterion_recommendations", "evaluation_run_id", "evaluation_runs"),
+    ("criterion_recommendations", "criterion_id", "rubric_criteria"),
+    ("score_decisions", "submission_id", "submissions"),
+    ("score_decisions", "criterion_id", "rubric_criteria"),
+    ("score_decisions", "evaluation_run_id", "evaluation_runs"),
+    ("results", "submission_id", "submissions"),
+    ("results", "evaluation_run_id", "evaluation_runs"),
+)
+
+
+def tenant_key_name(parent: str) -> str:
+    return f"uq_{parent}_tenant_id"
+
+
+def tenant_fk_name(child: str, column: str) -> str:
+    return f"fk_{child}_{column}_tenant"
+
+
+def _add_tenant_constraints() -> None:
+    tables = Base.metadata.tables
+    for parent in sorted({p for _, _, p in TENANT_REFERENCES}):
+        tables[parent].append_constraint(
+            UniqueConstraint("institution_id", "id", name=tenant_key_name(parent))
+        )
+    for child, column, parent in TENANT_REFERENCES:
+        tables[child].append_constraint(
+            ForeignKeyConstraint(
+                ["institution_id", column],
+                [f"{parent}.institution_id", f"{parent}.id"],
+                name=tenant_fk_name(child, column),
+            )
+        )
+
+
+_add_tenant_constraints()
