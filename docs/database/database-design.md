@@ -430,6 +430,13 @@ after authorization, with short expiry and exact object/version scope.
   delivery crosses a process boundary.
 - Retention, erasure, legal hold, transcript/audio policy, and backup
   expiration must be approved per jurisdiction and institutional policy.
+- Built: `background_jobs` (migration `0009_background_jobs`) is the
+  PostgreSQL job queue for slow viva processing. It is tenant-scoped
+  (`institution_id`), indexed on `(status, run_after)` for claiming with
+  `FOR UPDATE SKIP LOCKED`, and is operational state rather than evidence, so
+  it is not append-only. Pending answers never touch `interview_turns`; the
+  turn is appended once, when processing finishes (ADR 0005). Old rows are
+  not purged yet.
 
 ## Unresolved database decisions
 

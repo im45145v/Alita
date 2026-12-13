@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import VideoViva, { CheckCode } from "./VideoViva";
+import VideoViva, { CheckCode, PROCESSING_POLL_MS } from "./VideoViva";
 
 const interview = {
   id: "i1",
@@ -112,5 +112,73 @@ describe("VideoViva", () => {
     await act(async () => enable?.click());
     expect(container.textContent).toContain("requires recorded video answers");
     expect(container.textContent).not.toContain("Type this answer instead");
+  });
+
+  it("waits for a queued answer and then shows what the worker decided", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const media = {
+      consented_at: "2026-12-01T10:00:00Z",
+      device_checked: true,
+    };
+    const queued = {
+      ...interview,
+      media: {
+        ...media,
+        processing: {
+          job_id: "j1",
+          question_sequence: 1,
+          queued_at: "2026-12-01T10:01:00Z",
+        },
+        answer_outcome: null,
+      },
+    };
+    const processed = {
+      ...interview,
+      media: {
+        ...media,
+        processing: null,
+        answer_outcome: {
+          job_id: "j1",
+          question_sequence: 1,
+          status: "no_speech",
+          message: "We could not hear an answer in that recording.",
+        },
+      },
+    };
+    let polls = 0;
+    vi.mocked(globalThis.fetch).mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/media/capabilities")) return respond(caps);
+      if (url.endsWith("/submissions/s1/interview")) return respond(queued);
+      if (url.endsWith("/interviews/i1")) {
+        polls += 1;
+        return respond(polls < 2 ? queued : processed);
+      }
+      return respond({ assignment: { id: "a1", title: "Capstone" } });
+    });
+    try {
+      await act(async () => root.render(<VideoViva submissionId="s1" />));
+      expect(container.textContent).toContain("Processing your last answer");
+      await act(async () => {
+        vi.advanceTimersByTime(PROCESSING_POLL_MS + 10);
+      });
+      expect(polls).toBe(1);
+      expect(container.textContent).toContain("Processing your last answer");
+      await act(async () => {
+        vi.advanceTimersByTime(PROCESSING_POLL_MS + 10);
+      });
+      expect(polls).toBe(2);
+      expect(container.textContent).not.toContain(
+        "Processing your last answer",
+      );
+      expect(container.textContent).toContain("could not hear an answer");
+      // Polling stops once the answer is processed.
+      await act(async () => {
+        vi.advanceTimersByTime(PROCESSING_POLL_MS * 3);
+      });
+      expect(polls).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

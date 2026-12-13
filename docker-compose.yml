@@ -41,6 +41,10 @@ services:
       PIPER_VOICE: ${PIPER_VOICE:-en_US-lessac-medium}
       MAX_VIDEO_MB: ${MAX_VIDEO_MB:-150}
       MAX_ANSWER_SECONDS: ${MAX_ANSWER_SECONDS:-180}
+      # "inline" (default) transcribes each viva answer inside the upload
+      # request. "queue" hands it to the worker service below; start that
+      # with: JOB_MODE=queue docker compose --profile queue up
+      JOB_MODE: ${JOB_MODE:-inline}
       WEB_BASE_URL: ${WEB_BASE_URL:-http://localhost:5173}
       SETUP_LINK_TTL_HOURS: ${SETUP_LINK_TTL_HOURS:-168}
       # Institution sign-in: add each provider's secret variable here too.
@@ -73,6 +77,39 @@ services:
       retries: 10
       # First boot downloads ~210 MB of open models.
       start_period: 300s
+
+  # Optional background worker for viva transcription and media checks
+  # (ADR 0005). Off unless the "queue" profile is enabled; it uses the same
+  # image, database and recording storage as the API.
+  worker:
+    profiles: ["queue"]
+    build:
+      context: ./apps/api
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-alita}:${POSTGRES_PASSWORD:-alita_local_dev}@db:5432/${POSTGRES_DB:-alita}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      STORAGE_DIR: /data/storage
+      AI_PROVIDER: ${AI_PROVIDER:-heuristic}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_ALLOW_REMOTE: ${AI_ALLOW_REMOTE:-false}
+      MODEL_DIR: /data/models
+      STT_ENGINE: ${STT_ENGINE:-auto}
+      WHISPER_MODEL: ${WHISPER_MODEL:-base.en}
+      JOB_MODE: ${JOB_MODE:-queue}
+      WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-1.0}
+      JOB_STALE_SECONDS: ${JOB_STALE_SECONDS:-600}
+      JOB_MAX_ATTEMPTS: ${JOB_MAX_ATTEMPTS:-3}
+    command: ["python", "-m", "alita.worker"]
+    volumes:
+      - api_storage:/data/storage
+      - api_models:/data/models
+    # The API container runs migrations and fetches models first.
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 3m
 
   web:
     build:

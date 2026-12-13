@@ -397,6 +397,11 @@ def answer(
             "This assessment requires recorded video answers. If your camera "
             "or microphone cannot work, contact your faculty.",
         )
+    from alita.routers.viva_media import STILL_PROCESSING
+    from alita.viva_answers import processing
+
+    if processing(interview) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, STILL_PROCESSING)
     question = services.open_question(db, interview)
     if body.question_sequence is not None and (
         question is None or question.sequence != body.question_sequence

@@ -154,6 +154,8 @@ def turns_for(
 def _open_question(i: Interview, rows: list[InterviewTurn]) -> dict[str, Any] | None:
     if i.state != "in_progress" or not rows or rows[-1].speaker != "examiner":
         return None
+    if (i.media or {}).get("processing"):
+        return None  # an answer to it is with the background worker
     last = rows[-1]
     return {
         "sequence": last.sequence,
@@ -164,9 +166,28 @@ def _open_question(i: Interview, rows: list[InterviewTurn]) -> dict[str, Any] | 
 
 def _interview_media(media: dict[str, Any], staff: bool) -> dict[str, Any]:
     checks = media.get("device_checks") or []
+    processing = media.get("processing") or None
+    outcome = media.get("answer_outcome") or None
     out: dict[str, Any] = {
         "consented_at": media.get("consented_at"),
         "device_checked": bool(checks),
+        # Queue mode: an uploaded answer waiting for the background worker,
+        # and what became of the last one (accepted, record again, type it).
+        "processing": {
+            "job_id": processing.get("job_id"),
+            "question_sequence": processing.get("question_sequence"),
+            "queued_at": processing.get("queued_at"),
+        }
+        if processing
+        else None,
+        "answer_outcome": {
+            "job_id": outcome.get("job_id"),
+            "question_sequence": outcome.get("question_sequence"),
+            "status": outcome.get("status"),
+            "message": outcome.get("message"),
+        }
+        if outcome
+        else None,
     }
     if staff:
         out["last_device_check"] = checks[-1] if checks else None

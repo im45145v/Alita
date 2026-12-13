@@ -43,7 +43,8 @@ networks; it must run on the single API host used today.
   faces or voices.
 - Transcription runs inline (~1 s per answer on 8 CPU cores). At cohort scale
   it should move to the reserved worker with a queue (this is when Redis or
-  a Postgres-backed queue becomes justified).
+  a Postgres-backed queue becomes justified). Done in ADR 0005 with a
+  PostgreSQL job table and `python -m alita.worker`, behind `JOB_MODE=queue`.
 - A live duplex AI examiner (LiveKit, `workers/voice-agent`) remains possible
   later and can reuse the same interview state machine and storage.
 - First boot downloads ~210 MB of open model weights from Hugging Face.

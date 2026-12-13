@@ -21,6 +21,9 @@ import type {
 
 type Phase = "setup" | "ready" | "recording" | "uploading";
 
+/** How often to ask whether a queued answer has been processed. */
+export const PROCESSING_POLL_MS = 2000;
+
 const FALLBACK_REASONS = [
   "My camera is not working",
   "My microphone is not working",
@@ -127,10 +130,47 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
 
   const turns = interview?.turns ?? [];
   const last = turns[turns.length - 1];
+  const interviewId = interview?.id ?? null;
+  // Queue mode: the last answer is with the background worker. The question
+  // stays on hold until it is processed; then the next one (or a request to
+  // record again) arrives.
+  const processingJob = interview?.media?.processing?.job_id ?? null;
   const question: Turn | null =
-    interview?.state === "in_progress" && last?.speaker === "examiner"
+    interview?.state === "in_progress" &&
+    last?.speaker === "examiner" &&
+    !processingJob
       ? last
       : null;
+
+  useEffect(() => {
+    if (!interviewId || !processingJob) return;
+    let cancelled = false;
+    const id = window.setInterval(() => {
+      api<Interview>(`/interviews/${interviewId}`)
+        .then((next) => {
+          if (cancelled) return;
+          setInterview(next);
+          if (next.media?.processing) return;
+          const outcome = next.media?.answer_outcome;
+          if (
+            outcome &&
+            outcome.job_id === processingJob &&
+            outcome.status !== "accepted" &&
+            outcome.message
+          ) {
+            setError(outcome.message);
+            if (outcome.status === "no_stt") setFallbackOpen(true);
+          } else {
+            setError(null);
+          }
+        })
+        .catch(() => undefined); // keep polling through a network blip
+    }, PROCESSING_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [interviewId, processingJob]);
 
   const speak = useCallback(
     (turn: Turn) => {
@@ -524,6 +564,11 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
                 </label>
               </li>
             </ol>
+            {processingJob && (
+              <p className="muted" data-testid="processing-answer">
+                Processing your last answer. You can continue when it is ready.
+              </p>
+            )}
             <ErrorNote message={deviceError ?? error} />
             <button
               className="btn btn-primary"
@@ -619,9 +664,17 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
               ) : phase === "uploading" ? (
                 <div className="vv-timer">
                   <span className="spinner" />{" "}
-                  {caps?.stt.available
-                    ? `Uploading and transcribing locally (${caps.stt.engine} ${caps.stt.model})…`
-                    : "Uploading your answer…"}
+                  {caps?.answer_processing === "background"
+                    ? "Uploading your answer…"
+                    : caps?.stt.available
+                      ? `Uploading and transcribing locally (${caps.stt.engine} ${caps.stt.model})…`
+                      : "Uploading your answer…"}
+                </div>
+              ) : processingJob ? (
+                <div className="vv-timer" data-testid="processing-answer">
+                  <span className="spinner" /> Processing your answer. Your next
+                  question will appear here when it is ready. Keep this page
+                  open.
                 </div>
               ) : (
                 <>

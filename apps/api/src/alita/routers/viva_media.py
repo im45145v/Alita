@@ -2,7 +2,6 @@
 examiner voice and institution-scoped recording playback."""
 
 import hashlib
-import re
 import uuid
 from typing import Annotated, Any
 
@@ -12,32 +11,27 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 
-from alita import audit, serializers, services
-from alita.ai.provider import get_engine as get_ai
+from alita import audit, serializers, services, viva_answers
 from alita.config import settings
 from alita.deps import CurrentPrincipal, DbSession, Principal, not_found
 from alita.media import stt as stt_mod
 from alita.media import tts as tts_mod
 from alita.media.probe import ProbeError, probe
-from alita.media.remux import remux_webm
-from alita.media.signals import analyse_recording, media_flags
 from alita.models import Assignment, Interview, InterviewTurn, Submission
 from alita.permissions import Perm
 from alita.storage import get_store
 from alita.viva_checks import (
     CLOCK_TOLERANCE_SECONDS,
-    LONG_DELAY_SECONDS,
     aware,
-    code_heard,
-    strip_code,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["video-viva"])
 
 ALLOWED_TYPES = {"video/webm", "video/mp4", "video/x-matroska", "video/quicktime"}
 SUFFIX = {"video/mp4": ".mp4", "video/quicktime": ".mov"}
-NO_SPEECH_RETRIES = 1
-BROWSER_ON_DEVICE = "web-speech-on-device"
+STILL_PROCESSING = (
+    "Your last answer is still being processed. Wait for it to finish, then continue."
+)
 
 
 def _rid(request: Request) -> str | None:
@@ -124,6 +118,8 @@ def capabilities(principal: CurrentPrincipal) -> dict[str, Any]:
         "tts": tts_mod.describe(),
         "max_answer_seconds": settings.max_answer_seconds,
         "max_video_mb": settings.max_video_mb,
+        # "background": answers are transcribed by the worker after upload.
+        "answer_processing": "background" if settings.queue_jobs else "inline",
         "remote_ai": False,
     }
 
@@ -148,7 +144,11 @@ def device_check(
     principal: CurrentPrincipal,
     db: DbSession,
 ) -> dict[str, Any]:
-    interview = _own_interview(db, principal, interview_id)
+    # Locked: interviews.media is rewritten whole, and in queue mode the
+    # worker updates it concurrently (processing -> answer_outcome). An
+    # unlocked read-modify-write here could put a finished job's
+    # "processing" marker back and leave the viva on hold for good.
+    interview = _own_interview(db, principal, interview_id, lock=True)
     if not body.consent:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -165,6 +165,7 @@ def device_check(
 async def video_answer(
     interview_id: uuid.UUID,
     request: Request,
+    response: Response,
     principal: CurrentPrincipal,
     db: DbSession,
     video: Annotated[UploadFile, File()],
@@ -174,6 +175,8 @@ async def video_answer(
     client_stt: Annotated[str, Form(max_length=60)] = "",
 ) -> dict[str, Any]:
     interview = _own_interview(db, principal, interview_id, lock=True)
+    if viva_answers.processing(interview) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, STILL_PROCESSING)
     question = services.open_question(db, interview)
     if question is None or question.sequence != question_sequence:
         raise HTTPException(
@@ -263,101 +266,71 @@ async def video_answer(
                 "This recording is longer than the time since the question was "
                 "shown. Record your answer live in the viva.",
             )
-    remuxed = False
-    if key.endswith(".webm"):
-        remuxed = await run_in_threadpool(remux_webm, path)
-    signals = await run_in_threadpool(analyse_recording, path)
-
-    engine = stt_mod.get_stt()
-    if engine is not None:
-        transcript = await run_in_threadpool(engine.transcribe, path)
-        text = transcript.text
-        stt_info: dict[str, Any] = {
-            "engine": transcript.engine,
-            "model": transcript.model,
-            "where": "server-local",
-            "language": transcript.language,
-            "segments": transcript.segments[:200],
-        }
-    elif client_stt == BROWSER_ON_DEVICE and client_transcript.strip():
-        text = re.sub(r"\s+", " ", client_transcript).strip()
-        stt_info = {"engine": BROWSER_ON_DEVICE, "model": None, "where": "browser"}
-    else:
-        store.delete(key)
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "No local speech-to-text engine is available. Use the typed answer "
-            "option below; your faculty will see it was typed.",
-        )
-
-    words = len(text.split())
-    flags = media_flags(signals, words)
-    code = str(question.meta.get("check_code") or "")
-    heard: bool | None = None
-    if code and stt_info["where"] == "server-local":
-        heard = code_heard(code, text)
-        if not heard and "no_speech_detected" not in flags:
-            flags.append("check_code_not_heard")
-    if stt_info["where"] == "browser":
-        flags.append("transcript_from_browser")
-    raw_text = text
-    text = strip_code(code, text) if heard else text
-    delay = round(elapsed - (duration or duration_ms / 1000), 1)
-    if delay > LONG_DELAY_SECONDS:
-        flags.append("long_delay_before_answer")
-    if "no_speech_detected" in flags:
-        tries = services.bump_no_speech_retry(interview, question.sequence)
-        audit.record(
-            db,
-            institution_id=principal.institution_id,
-            actor_id=principal.user_id,
-            action="interview.no_speech_retry",
-            target_type="interview",
-            target_id=interview.id,
-            request_id=_rid(request),
-            details={"question_sequence": question.sequence, "attempt": tries},
-        )
-        if tries <= NO_SPEECH_RETRIES:
-            store.delete(key)  # don't keep silent clips of a student's face
-            db.commit()
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT,
-                "We could not hear an answer in that recording. Check your "
-                "microphone and record this answer again.",
-            )
-        text = "[No speech detected in the recording]"
-
-    media = {
-        "mode": "video",
+    pending: dict[str, Any] = {
+        "interview_id": str(interview.id),
+        "question_sequence": question.sequence,
+        "actor_id": str(principal.user_id),
+        "request_id": _rid(request),
         "storage_key": key,
         "content_type": content_type,
-        "size_bytes": path.stat().st_size,
         "upload_sha256": upload_sha,
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-        "remuxed_for_playback": remuxed,
-        "client_duration_ms": duration_ms,  # browser-reported, not trusted
         "probe": probed.as_dict(),
         "duration_s": duration,
         "question_opened_at": opened_at.isoformat(),
         "seconds_since_question": round(elapsed, 1),
-        "answer_delay_s": delay,
-        "check_code": code or None,
-        "check_code_heard": heard,
-        "stt": {**stt_info, "raw_text": raw_text[:8000]},
-        "signals": signals,
-        "flags": flags,
+        "client_duration_ms": duration_ms,
+        "client_transcript": client_transcript,
+        "client_stt": client_stt,
     }
-    try:
-        services.answer_interview(
-            db, principal, interview, text, get_ai(), _rid(request), media=media
+
+    if settings.queue_jobs:
+        # Transcription and media checks run in `python -m alita.worker`.
+        # The question stays open (no turn is written) until it finishes;
+        # the client polls GET /interviews/{id} for the outcome.
+        job = viva_answers.enqueue(db, interview, pending)
+        audit.record(
+            db,
+            institution_id=principal.institution_id,
+            actor_id=principal.user_id,
+            action="interview.answer_queued",
+            target_type="interview",
+            target_id=interview.id,
+            request_id=_rid(request),
+            details={"question_sequence": question.sequence, "job_id": str(job.id)},
         )
         db.commit()
+        response.status_code = status.HTTP_202_ACCEPTED
+        return serializers.interview(db, interview, include_analysis=False)
+
+    try:
+        processed = await run_in_threadpool(
+            viva_answers.analyse, pending, dict(question.meta or {})
+        )
+    except viva_answers.AnswerNotUsable as exc:
+        store.delete(key)
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.message) from exc
+    try:
+        viva_answers.apply(db, principal, interview, pending, processed)
+        db.commit()
+    except viva_answers.AnswerNotUsable as exc:
+        store.delete(key)  # don't keep silent clips of a student's face
+        db.commit()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.message) from exc
     except IntegrityError as exc:
         db.rollback()
         store.delete(key)
         raise HTTPException(
             status.HTTP_409_CONFLICT, "This question was already answered"
         ) from exc
+    return serializers.interview(db, interview, include_analysis=False)
+
+
+@router.get("/interviews/{interview_id}")
+def get_interview(
+    interview_id: uuid.UUID, principal: CurrentPrincipal, db: DbSession
+) -> dict[str, Any]:
+    """The student's own viva, for polling while an answer is processed."""
+    interview = _own_interview(db, principal, interview_id)
     return serializers.interview(db, interview, include_analysis=False)
 
 

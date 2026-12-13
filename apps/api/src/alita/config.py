@@ -35,6 +35,14 @@ class Settings:
     setup_link_ttl_hours: int
     oidc_redirect_uri: str
     oidc_allow_http: bool
+    job_mode: str
+    worker_poll_seconds: float
+    job_stale_seconds: int
+    job_max_attempts: int
+
+    @property
+    def queue_jobs(self) -> bool:
+        return self.job_mode == "queue"
 
     @property
     def is_production(self) -> bool:
@@ -86,6 +94,15 @@ def load_settings() -> Settings:
         or f"{web_base_url}/api/v1/auth/oidc/callback",
         # Providers must use HTTPS. Plain HTTP only for a local test provider.
         oidc_allow_http=_bool("OIDC_ALLOW_HTTP", False),
+        # "inline" processes each viva answer inside the upload request.
+        # "queue" stores it, returns at once and leaves transcription and
+        # media checks to `python -m alita.worker` (PostgreSQL job table).
+        job_mode=os.getenv("JOB_MODE", "inline").strip().lower(),
+        worker_poll_seconds=float(os.getenv("WORKER_POLL_SECONDS", "1.0")),
+        # A job still running this long after a worker claimed it is
+        # treated as abandoned (the worker died) and is retried.
+        job_stale_seconds=int(os.getenv("JOB_STALE_SECONDS", "600")),
+        job_max_attempts=int(os.getenv("JOB_MAX_ATTEMPTS", "3")),
     )
 
 
