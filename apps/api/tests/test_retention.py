@@ -582,3 +582,255 @@ def test_one_institution_failing_does_not_stop_the_others(
         )
     [retry] = retention.purge(worker_factory, slug="dim", now=NOW)
     assert retry.deleted == 2
+
+
+# ---------------------------------------------------------------------------
+# The notice the student agreed to at consent caps the period
+
+
+def _agree(db: Session, viva: Viva, notice: object) -> None:
+    """Store a notice with the viva's consent, as the consent step does."""
+    interview = db.get(Interview, viva.interview_id)
+    assert interview is not None
+    interview.media = {**(interview.media or {}), "agreed_notice": notice}
+    db.commit()
+
+
+def _notice(days: int | None) -> dict[str, Any]:
+    return retention.agreed_notice(
+        {
+            "id": retention.notice_id(days),
+            "recording_days": days,
+            "how_long": retention.how_long_text(days),
+        }
+    )
+
+
+def _deleted_days(db: Session, viva: Viva) -> set[int | None]:
+    return {
+        r.policy_days
+        for r in db.scalars(
+            select(RecordingDeletion).where(
+                RecordingDeletion.interview_id == viva.interview_id
+            )
+        )
+    }
+
+
+def test_agreed_shorter_than_current_policy_deletes_at_agreed(
+    session_factory: sessionmaker[Session], worker_factory: sessionmaker[Session]
+) -> None:
+    with session_factory() as db:
+        agreed = _make_viva(db, released_days_ago=100)
+        _agree(db, agreed, _notice(60))
+        # Before notices were stored: the current policy, as before.
+        older = _make_viva(db, released_days_ago=100)
+        _set_days(db, "dim", 365)  # the policy grew after consent
+
+    [dry] = retention.purge(worker_factory, slug="dim", now=NOW, dry_run=True)
+    assert (dry.deleted, dry.held_to_notice, dry.not_yet_due) == (2, 2, 2)
+    [result] = retention.purge(worker_factory, slug="dim", now=NOW)
+    assert (result.deleted, result.held_to_notice) == (2, 2)
+    assert result.not_yet_due == 2
+    assert not any(_exists(k) for k in agreed.keys.values())
+    assert all(_exists(k) for k in older.keys.values())
+    with session_factory() as db:
+        assert _deleted_days(db, agreed) == {60}
+        [entry] = db.scalars(
+            select(AuditLog).where(AuditLog.action == retention.PURGE_ACTION)
+        ).all()
+        assert entry.details["held_to_notice"] == 2
+        assert entry.details["policy_days"] == 365
+
+
+def test_held_to_notice_counts_only_deleted_files(
+    session_factory: sessionmaker[Session], worker_factory: sessionmaker[Session]
+) -> None:
+    with session_factory() as db:
+        agreed = _make_viva(db, released_days_ago=100)
+        _agree(db, agreed, _notice(60))
+        _set_days(db, "dim", 365)
+    # Both files went missing before the purge: nothing is deleted, so no
+    # deletion can be "on the shorter period".
+    for key in agreed.keys.values():
+        get_store().delete(key)
+
+    [dry] = retention.purge(worker_factory, slug="dim", now=NOW, dry_run=True)
+    assert (dry.deleted, dry.already_missing, dry.held_to_notice) == (0, 2, 0)
+    [result] = retention.purge(worker_factory, slug="dim", now=NOW)
+    assert (result.deleted, result.already_missing, result.held_to_notice) == (
+        0,
+        2,
+        0,
+    )
+    with session_factory() as db:
+        assert _deleted_days(db, agreed) == {60}
+
+
+def test_agreed_longer_than_current_policy_deletes_at_current(
+    session_factory: sessionmaker[Session], worker_factory: sessionmaker[Session]
+) -> None:
+    with session_factory() as db:
+        agreed = _make_viva(db, released_days_ago=100)
+        _agree(db, agreed, _notice(365))
+        kept = _make_viva(db, released_days_ago=100)
+        _agree(db, kept, _notice(None))  # told "keep": the policy applies
+        recent = _make_viva(db, released_days_ago=10)
+        _agree(db, recent, _notice(365))
+        _set_days(db, "dim", 60)  # the policy shrank after consent
+
+    [result] = retention.purge(worker_factory, slug="dim", now=NOW)
+    assert (result.deleted, result.held_to_notice, result.not_yet_due) == (4, 0, 2)
+    assert not any(_exists(k) for k in agreed.keys.values())
+    assert not any(_exists(k) for k in kept.keys.values())
+    assert all(_exists(k) for k in recent.keys.values())
+    with session_factory() as db:
+        assert _deleted_days(db, agreed) == {60}
+
+
+def test_policy_removed_after_consent_still_deletes_at_agreed(
+    login: Any,
+    session_factory: sessionmaker[Session],
+    worker_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as db:
+        agreed = _make_viva(db, released_days_ago=100)
+        _agree(db, agreed, _notice(60))
+        recent = _make_viva(db, released_days_ago=10)
+        _agree(db, recent, _notice(60))
+        unreleased = _make_viva(db, released_days_ago=None)
+        _agree(db, unreleased, _notice(60))
+        no_notice = _make_viva(db, released_days_ago=3000)
+        told_keep = _make_viva(db, released_days_ago=3000)
+        _agree(db, told_keep, _notice(None))
+        _set_days(db, "dim", None)  # the policy was removed
+
+    view = login("admin@dim.edu").get("/api/v1/admin/retention").json()
+    assert view["recording_days"] is None
+    # The admin page previews the next run also without a policy (it runs
+    # at today's date, before the test's NOW, so nothing is due yet).
+    preview = view["next_purge"]
+    assert preview["policy_days"] is None
+    assert (preview["not_yet_due"], preview["kept_unreleased"]) == (4, 2)
+
+    results = {r.institution: r for r in retention.purge(worker_factory, now=NOW)}
+    dim = results["dim"]
+    assert dim.policy_days is None
+    assert (dim.deleted, dim.held_to_notice) == (2, 2)
+    assert (dim.not_yet_due, dim.kept_unreleased) == (2, 2)
+    assert not any(_exists(k) for k in agreed.keys.values())
+    for viva in (recent, unreleased, no_notice, told_keep):
+        assert all(_exists(k) for k in viva.keys.values())
+    assert results["nbs"].recorded == 0
+    with session_factory() as db:
+        assert _deleted_days(db, agreed) == {60}
+        [entry] = db.scalars(
+            select(AuditLog).where(AuditLog.action == retention.PURGE_ACTION)
+        ).all()
+        assert entry.institution_id == agreed.institution_id
+        assert entry.details["policy_days"] is None
+        assert entry.details["deleted"] == 2
+
+    # The student is told the period that applies to their own viva.
+    student = login("kabir@dim.edu")
+    r = student.get(f"/api/v1/interviews/{recent.interview_id}")
+    assert r.status_code == 200, r.text
+    assert r.json()["recordings"]["retention_days"] == 60
+    r = student.get(f"/api/v1/interviews/{no_notice.interview_id}")
+    assert r.json()["recordings"]["retention_days"] is None
+
+
+MALFORMED: list[object] = [
+    "days:30",
+    {"id": "days:30"},
+    {"id": "days:30", "recording_days": 31},
+    {"id": "days:31", "recording_days": 30},
+    {"id": "days:10", "recording_days": 10},  # below the minimum
+    {"id": "days:30", "recording_days": "30"},
+    {"id": "days:30", "recording_days": True},
+    {"id": "days:30", "recording_days": 30.0},
+    {"id": "keep", "recording_days": 30},
+    {"id": "forever", "recording_days": None},
+    {"id": None, "recording_days": 30},
+]
+
+
+@pytest.mark.parametrize("stored", MALFORMED)
+def test_malformed_notice_is_ignored(
+    session_factory: sessionmaker[Session],
+    worker_factory: sessionmaker[Session],
+    stored: object,
+) -> None:
+    assert retention.agreed_days({"agreed_notice": stored}) == (False, None)
+    assert retention.effective_days(None, {"agreed_notice": stored}) is None
+    assert retention.effective_days(365, {"agreed_notice": stored}) == 365
+    with session_factory() as db:
+        viva = _make_viva(db, released_days_ago=100)
+        _agree(db, viva, stored)
+    # No policy: a broken notice deletes nothing and is not audited.
+    [none] = retention.purge(worker_factory, slug="dim", now=NOW)
+    assert none.recorded == 0 and none.counted == 0
+    with session_factory() as db:
+        assert not db.scalars(
+            select(AuditLog).where(AuditLog.action == retention.PURGE_ACTION)
+        ).all()
+        _set_days(db, "dim", 365)
+    # With a policy it follows the policy, never a sooner date.
+    [result] = retention.purge(worker_factory, slug="dim", now=NOW)
+    assert (result.deleted, result.not_yet_due) == (0, 2)
+    assert all(_exists(k) for k in viva.keys.values())
+
+
+def test_valid_notices_parse() -> None:
+    assert retention.agreed_days({}) == (False, None)
+    assert retention.agreed_days(None) == (False, None)
+    assert retention.agreed_days({"agreed_notice": _notice(None)}) == (True, None)
+    assert retention.agreed_days({"agreed_notice": _notice(90)}) == (True, 90)
+    floor = retention.MIN_DAYS
+    assert retention.effective_days(None, {"agreed_notice": _notice(floor)}) == floor
+
+
+def test_agreed_notice_purge_stays_inside_each_institution(
+    login: Any,
+    session_factory: sessionmaker[Session],
+    worker_factory: sessionmaker[Session],
+    statements: list[str],
+) -> None:
+    with session_factory() as db:
+        dim = _make_viva(db, released_days_ago=100)
+        _agree(db, dim, _notice(60))
+        nbs = _make_viva(
+            db,
+            slug="nbs",
+            student="student@northfield.edu",
+            faculty="faculty@northfield.edu",
+            course="ST-501",
+            released_days_ago=100,
+        )
+        _agree(db, nbs, _notice(60))
+        # A dim viva with a notice but a key into nbs's folder.
+        stray = _make_viva(db, released_days_ago=100, key_owner=nbs.institution_id)
+        _agree(db, stray, _notice(60))
+    statements.clear()
+
+    [only] = retention.purge(worker_factory, slug="dim", now=NOW)
+    assert (only.deleted, only.skipped_invalid_key) == (2, 2)
+    assert not any(_exists(k) for k in dim.keys.values())
+    assert all(_exists(k) for k in nbs.keys.values())
+    assert all(_exists(k) for k in stray.keys.values())
+    assert _changes_evidence(statements) == []
+    with session_factory() as db:
+        assert not db.scalars(
+            select(AuditLog).where(
+                AuditLog.institution_id == nbs.institution_id,
+                AuditLog.action == retention.PURGE_ACTION,
+            )
+        ).all()
+    dim_view = login("admin@dim.edu").get("/api/v1/admin/retention").json()
+    assert dim_view["deleted_total"] == 2
+    # dim's dry run sees only dim's recordings, not nbs's due one.
+    assert dim_view["next_purge"]["deleted"] == 0
+
+    results = {r.institution: r for r in retention.purge(worker_factory, now=NOW)}
+    assert results["nbs"].deleted == 2 and results["dim"].deleted == 0
+    assert not any(_exists(k) for k in nbs.keys.values())

@@ -423,8 +423,18 @@ Alita holds. `alita.retention` deletes them on a per-institution schedule:
   meanwhile it is refused with 409 and nothing is stored. The first consent stores the notice
   (`interviews.media.agreed_notice`: id, days, sentence shown) and later
   checks never replace it; each consenting device check's audit row
-  (`interview.device_check`) also carries the notice id. The purge still
-  applies the current policy, not the one a student agreed to.
+  (`interview.device_check`) also carries the notice id.
+- **The purge honours the notice.** A recording is due at the shorter of the
+  current policy and the period in the notice the student agreed to
+  (`retention.effective_days`; `keep` sets no limit). A policy that later
+  grew or was removed never keeps a recording longer than the student was
+  told; vivas from before notices were stored follow the current policy.
+  A stored notice whose id and days disagree, or whose days are outside 30
+  to 3650, is ignored, so it can never delete sooner, and the 30-day floor
+  and the released-result rule still hold. The deletion row's `policy_days`
+  is the period that applied; the dry run, the admin preview and each run's
+  audit count `held_to_notice`. Institutions without a policy are still
+  scanned (and audited) when a stored notice sets a period.
 - **Not covered yet.** No built-in scheduler (operators run the command
   from cron), no erasure request or legal hold, no retention for uploaded
   documents, examiner voice cache, logs or backups, and deleted files on

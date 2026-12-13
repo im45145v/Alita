@@ -252,10 +252,12 @@ def interview(db: Session, i: Interview, include_analysis: bool) -> dict[str, An
             "deleted_at": iso(max(d.deleted_at for d in deleted.values()))
             if deleted
             else None,
-            # Days kept after the result is released; None means kept.
-            "retention_days": retention.recording_days(institution)
-            if institution
-            else None,
+            # Days kept after the result is released; None means kept. The
+            # shorter of the policy and the notice agreed to at consent.
+            "retention_days": retention.effective_days(
+                retention.recording_days(institution) if institution else None,
+                i.media,
+            ),
         },
         # What to show at the consent step now, from this institution's
         # policy: what is recorded, who can watch it, how long it is kept.
