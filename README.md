@@ -298,4 +298,7 @@ This is a credible MVP, not a production deployment. Known gaps:
 - [Threat model](docs/security/threat-model.md)
 - [Production readiness](docs/architecture/production-readiness.md)
 - [Development workflow](docs/development.md)
+- [Working on Alita with Claude Code](CLAUDE.md): project rules, plus agents
+  and skills in `.claude/` for checks, new tenant tables, local demo,
+  security and migration review, and product questions
 - [Architecture decision records](docs/adr/)
