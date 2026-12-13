@@ -10,7 +10,7 @@ os.environ["TTS_ENGINE"] = "none"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy import create_engine, event  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 
 from alita.database import get_db  # noqa: E402
@@ -24,6 +24,13 @@ CSRF = {"x-alita-csrf": "1"}
 @pytest.fixture
 def session_factory(tmp_path: object) -> Iterator[sessionmaker[Session]]:
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path}/alita.sqlite")
+
+    # Enforce foreign keys (including the composite tenant keys) as
+    # PostgreSQL does, so every API test also checks tenant consistency.
+    @event.listens_for(engine, "connect")
+    def _foreign_keys_on(conn, _record):  # type: ignore[no-untyped-def]
+        conn.execute("PRAGMA foreign_keys=ON")
+
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     with factory() as db:

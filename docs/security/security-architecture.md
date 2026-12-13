@@ -114,7 +114,13 @@ Proposed shared PostgreSQL design:
    role that lacks `BYPASSRLS`; use `FORCE ROW LEVEL SECURITY` where
    appropriate.
 4. Add institution-aware unique keys and composite foreign keys to prevent
-   cross-tenant parent/child references.
+   cross-tenant parent/child references. **Built (migration 0006):** every
+   reference between tenant-owned tables listed in
+   `alita.models.TENANT_REFERENCES` has a composite key
+   `(institution_id, <ref>_id) -> parent (institution_id, id)`. A test fails
+   if a new reference is added without one, and the API test suite runs with
+   foreign keys enforced. References to `users` stay single-column because
+   users are global; membership checks cover them.
 5. Set tenant context on every DB path, including background jobs and
    websocket/voice event processing. Fail closed if context is missing.
 6. Keep per-operation RBAC/object-level checks; RLS is defense in depth, not a
