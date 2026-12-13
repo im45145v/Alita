@@ -249,3 +249,19 @@ def test_viva_asks_about_the_assignments_custom_criterion(login) -> None:  # typ
     assert not any(
         q.startswith(("You used", "How did you structure")) for q in questions
     )
+
+
+def test_catalog_offers_creativity_as_optional_criterion(login: Any) -> None:
+    faculty = login("ananya.rao@dim.edu")
+    body = faculty.get("/api/v1/catalog").json()
+    assert set(body) == {"kinds", "templates", "optional_criteria"}
+    template_fields = set(body["templates"][0]["criteria"][0])
+    [optional] = body["optional_criteria"]
+    assert set(optional) == template_fields
+    assert optional["key"] == CREATIVITY_CRITERION["key"]
+    assert optional["name"] == "Creativity & original thinking"
+    assert optional["max_marks"] > 0
+    assert optional["descriptors"] == CREATIVITY_CRITERION["descriptors"]
+    # Not added to any template: their totals are unchanged.
+    for t in body["templates"]:
+        assert optional["key"] not in {c["key"] for c in t["criteria"]}

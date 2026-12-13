@@ -61,7 +61,9 @@ dissertations. Three things go wrong:
    teacher gave marks to, custom ones included, gets a question anchored in
    the student's own text, highest marks first, and a creativity criterion
    asks which alternatives were rejected and which idea was the student's
-   own. No AI-text detector is used.
+   own. Faculty add the optional "Creativity & original thinking"
+   criterion to any rubric in one click and set its marks. No AI-text
+   detector is used.
 2. **MBA-native rubrics.** Templates for term projects, SIP, live cases and
    dissertations use the language faculty already use: problem definition,
    structuring and frameworks, analysis and use of data, recommendation and

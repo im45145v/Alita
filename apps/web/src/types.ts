@@ -86,6 +86,8 @@ export interface Template {
 export interface Catalog {
   kinds: Record<string, string>;
   templates: Template[];
+  /** Criteria faculty can add to any rubric in one click. */
+  optional_criteria: Criterion[];
 }
 
 export interface Evidence {
