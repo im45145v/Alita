@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 
 from alita import audit, jobs, services
 from alita.ai.provider import get_engine as get_ai
+from alita.config import settings
 from alita.media import stt as stt_mod
 from alita.media.remux import remux_webm
 from alita.media.signals import analyse_recording, media_flags
@@ -91,7 +92,13 @@ def analyse(pending: dict[str, Any], question_meta: dict[str, Any]) -> Processed
     if not path.exists():
         raise AnswerNotUsable("missing", MISSING_MESSAGE)
     remuxed = remux_webm(path) if key.endswith(".webm") else False
-    signals = analyse_recording(path)
+    # Sample the face check across the student's whole allowed answer time
+    # (longer with an extra-time accommodation).
+    accommodation = pending.get("accommodation") or None
+    answer_cap = (accommodation or {}).get("max_answer_seconds")
+    if isinstance(answer_cap, bool) or not isinstance(answer_cap, int | float):
+        answer_cap = settings.max_answer_seconds
+    signals = analyse_recording(path, float(answer_cap))
 
     engine = stt_mod.get_stt()
     client_text = str(pending.get("client_transcript") or "")
@@ -130,7 +137,6 @@ def analyse(pending: dict[str, Any], question_meta: dict[str, Any]) -> Processed
     # The accommodation was looked up on the server at upload time. Extra
     # time lengthens the answer itself, not the gap before it, so the "long
     # gap" threshold is the same for every student.
-    accommodation = pending.get("accommodation") or None
     if delay > LONG_DELAY_SECONDS:
         flags.append("long_delay_before_answer")
 

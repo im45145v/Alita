@@ -105,6 +105,17 @@ export function flagTarget(
   };
 }
 
+/** "at 0:42" or "0:42 to 1:10": where in the clip a flag points, or ""
+ * when it points at no moment of its own. */
+export function flagMoment(flag: VivaFlag): string {
+  const start = flag.offset_s;
+  if (typeof start !== "number" || !(start >= 0)) return "";
+  const end = flag.offset_end_s;
+  if (typeof end === "number" && end > start && clock(end) !== clock(start))
+    return `${clock(start)} to ${clock(end)}`;
+  return `at ${clock(start)}`;
+}
+
 /** The next or previous jumpable flag after `current` (an index into
  * `flags`), wrapping round. Null when no flag can be jumped to. */
 export function stepFlag(

@@ -5,6 +5,7 @@ import {
   activeSegment,
   answerItems,
   clipState,
+  flagMoment,
   flagTarget,
   hasTimestamps,
   isTypingTarget,
@@ -77,6 +78,25 @@ describe("jump to flag", () => {
       time: 0,
       exact: false,
     });
+  });
+
+  it("says where a flag points: a moment, a stretch or nothing", () => {
+    expect(flagMoment(flag(4, "face_not_visible", 4.5))).toBe("at 0:04");
+    expect(
+      flagMoment({ ...flag(4, "no_speech_detected", 42), offset_end_s: 70 }),
+    ).toBe("0:42 to 1:10");
+    // Old answers carry no end time; a stretch inside one second reads as
+    // a moment; a bad end is ignored.
+    expect(
+      flagMoment({ ...flag(4, "video_static", 12), offset_end_s: null }),
+    ).toBe("at 0:12");
+    expect(
+      flagMoment({ ...flag(4, "video_static", 12.1), offset_end_s: 12.8 }),
+    ).toBe("at 0:12");
+    expect(
+      flagMoment({ ...flag(4, "video_static", 12), offset_end_s: 3 }),
+    ).toBe("at 0:12");
+    expect(flagMoment(flag(6, "typed_fallback"))).toBe("");
   });
 
   it("does not jump for a flag that belongs to no answer on the page", () => {
