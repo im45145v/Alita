@@ -226,6 +226,30 @@ its transcript instead of a player. Its viva flags stay in
 `interview.review_flags` (with `offset_s` unchanged), but there is no clip to
 seek, so the panel opens the answer without a time.
 
+### Viva accommodations (built)
+
+All three need `accommodations.manage` (faculty and institution admins).
+Faculty may use them only for courses they teach; admins for any course in
+their institution. Another institution's course, a course the faculty does
+not teach, or a person who is not a student in the course gives 404.
+Setting or removing your own accommodation (staff also enrolled as a student
+in the course) gives 403; the list marks that row `is_self: true`.
+
+| Endpoint                                                 | Notes                                                                                                                                                       |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/courses/{course_id}/accommodations`         | Every enrolled student with their accommodation (or null), including the staff note.                                                                        |
+| `PUT /api/v1/courses/{course_id}/accommodations/{id}`    | Body `{time_multiplier, typed_allowed, note}`; `time_multiplier` is 1, 1.25, 1.5 or 2; note up to 500 characters. Audited as `accommodation.set` (no note). |
+| `DELETE /api/v1/courses/{course_id}/accommodations/{id}` | Audited as `accommodation.removed`.                                                                                                                         |
+
+The student's own submission and interview carry `accommodation`
+(`time_multiplier`, `typed_allowed`, `max_answer_seconds`, `active`), never
+the note. Staff views of a submission also carry the note. The upload
+endpoint applies the extended cap (the 10 minute long-gap threshold is not
+stretched); a typed answer allowed by an accommodation records
+`answer_delay_s` and can raise `long_delay_before_answer`; each answer records
+`meta.media.accommodation`, and the evaluation's `integrity.notes` says when
+an accommodation applied (it is not a flag and does not change the risk).
+
 ## Errors
 
 Use RFC 9457-style `application/problem+json` with a stable ALITA error code:

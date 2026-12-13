@@ -262,6 +262,41 @@ class UnitMembership(Base):
     created_at: Mapped[datetime] = _created()
 
 
+class VivaAccommodation(Base):
+    """Viva accommodations for one student in one course, set by course
+    faculty or an institution admin.
+
+    ``time_multiplier`` extends the answer time cap (1.0 means none);
+    ``typed_allowed`` lets the student type answers without a reason and
+    without the typed-answer integrity signal. ``staff_note`` is for staff
+    only and is never sent to the student or written to the audit log.
+
+    These are settings, not evidence: every change is audited, and each viva
+    answer records the accommodation that applied to it in its turn meta.
+    """
+
+    __tablename__ = "viva_accommodations"
+    __table_args__ = (UniqueConstraint("course_id", "student_id"),)
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    course_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("organization_units.id", ondelete="CASCADE"), index=True
+    )
+    student_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    time_multiplier: Mapped[float] = mapped_column(Float, default=1.0)
+    typed_allowed: Mapped[bool] = mapped_column(Boolean, default=False)
+    staff_note: Mapped[str] = mapped_column(Text, default="")
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 # ---------------------------------------------------------------------------
 # Assignments & immutable rubric versions
 
@@ -755,6 +790,7 @@ TENANT_REFERENCES: tuple[tuple[str, str, str], ...] = (
     ("blind_marks", "calibration_item_id", "calibration_items"),
     ("blind_marks", "evaluation_run_id", "evaluation_runs"),
     ("blind_marks", "criterion_id", "rubric_criteria"),
+    ("viva_accommodations", "course_id", "organization_units"),
 )
 
 

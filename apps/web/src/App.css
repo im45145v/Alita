@@ -1937,3 +1937,22 @@ textarea:disabled {
   margin: 0;
   color: var(--muted);
 }
+
+/* Viva accommodations (course staff form, student notice) */
+.accommodation-form {
+  display: grid;
+  gap: 8px;
+  max-width: 360px;
+}
+.accommodation-notice {
+  border-left: 3px solid var(--info);
+  background: var(--info-soft);
+  padding: 8px 12px;
+  margin: 8px 0;
+}
+.accommodation-notice p {
+  margin: 2px 0;
+}
+.flag-note::before {
+  background: var(--info);
+}

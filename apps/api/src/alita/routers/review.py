@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 
 from alita import calibration, serializers, services, viva_review
+from alita.accommodations import typed_by_accommodation
 from alita.deps import DbSession, Principal, require
 from alita.models import (
     Assignment,
@@ -71,7 +72,7 @@ def turn_codes(turn: InterviewTurn) -> set[str]:
         codes.add("thin_viva_answers")
     if "ungrounded" in codes:
         codes.add("viva_ungrounded")
-    if media.get("mode") == "typed":
+    if media.get("mode") == "typed" and not typed_by_accommodation(media):
         codes.add("typed_fallback")
     return codes
 

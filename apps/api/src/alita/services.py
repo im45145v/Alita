@@ -15,6 +15,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from alita import audit
+from alita.accommodations import typed_by_accommodation
 from alita.ai.heuristic import ChunkIn, CriterionIn, TurnIn
 from alita.ai.provider import AIEngine
 from alita.ai.templates import TEMPLATES
@@ -776,7 +777,7 @@ def answer_interview(
     )
     media = media or {"mode": "typed", "fallback_reason": "not given"}
     extra = list(media.get("flags", []))
-    if media.get("mode") == "typed":
+    if media.get("mode") == "typed" and not typed_by_accommodation(media):
         extra.append("typed_fallback")
     if extra:
         analysis = {**analysis, "flags": [*analysis.get("flags", []), *extra]}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { staffSummary } from "../accommodations";
 import { api } from "../api";
 import {
   AiNotice,
@@ -288,6 +289,24 @@ export default function SubmissionReview({
                 <li className="flag flag-low">No integrity signals raised.</li>
               )}
             </ul>
+            {(run.integrity.notes ?? []).length > 0 && (
+              <ul data-testid="integrity-notes">
+                {(run.integrity.notes ?? []).map((n) => (
+                  <li key={n.code} className="flag flag-note">
+                    {n.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {data.accommodation?.active && (
+              <small data-testid="accommodation-summary">
+                Accommodation for this student now:{" "}
+                {staffSummary(data.accommodation)}.
+                {data.accommodation.note
+                  ? ` Staff note: ${data.accommodation.note}`
+                  : ""}
+              </small>
+            )}
             <small className="muted">{run.integrity.disclaimer}</small>
           </div>
         </div>

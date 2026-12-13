@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from alita.accommodations import typed_by_accommodation
 from alita.models import AuditLog, InterviewTurn
 from alita.viva_checks import aware
 
@@ -64,7 +65,7 @@ def answer_codes(turn: InterviewTurn) -> list[str]:
     media = meta.get("media") or {}
     analysis = meta.get("analysis") or {}
     codes = set(analysis.get("flags") or []) | set(media.get("flags") or [])
-    if media.get("mode") == "typed":
+    if media.get("mode") == "typed" and not typed_by_accommodation(media):
         codes.add("typed_fallback")
     return sorted((c for c in codes if c in VIVA_FLAG_LABELS), key=_ORDER.__getitem__)
 

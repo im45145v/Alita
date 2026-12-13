@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
+import AccommodationNotice from "../components/AccommodationNotice";
 import {
   Badge,
   Card,
@@ -183,6 +184,7 @@ export default function StudentAssignment({ id }: { id: string }) {
                   Thin answers trigger follow-up questions. Your faculty watches
                   the recording alongside the transcript.
                 </p>
+                <AccommodationNotice accommodation={sub?.accommodation} />
                 <button
                   className="btn btn-primary"
                   onClick={() => navigate(`/viva/${s.id}`)}

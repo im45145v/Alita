@@ -152,6 +152,44 @@ describe("VideoViva", () => {
     expect(container.textContent).not.toContain("Type this answer instead");
   });
 
+  it("shows the student's accommodations and lets them type without a reason", async () => {
+    const accommodated = {
+      ...interview,
+      accommodation: {
+        time_multiplier: 1.5,
+        typed_allowed: true,
+        max_answer_seconds: 270,
+        active: true,
+      },
+    };
+    const bodies: unknown[] = [];
+    vi.mocked(globalThis.fetch).mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.endsWith("/media/capabilities")) return respond(caps);
+      if (url.endsWith("/interview")) return respond(accommodated);
+      if (url.endsWith("/answers")) {
+        bodies.push(JSON.parse(String(init?.body)));
+        return respond(accommodated);
+      }
+      return respond({
+        assignment: { id: "a1", title: "Capstone", viva_mode: "video_only" },
+      });
+    });
+    await act(async () => root.render(<VideoViva submissionId="s1" />));
+    const notice = container.querySelector(
+      "[data-testid='accommodation-notice']",
+    );
+    expect(notice?.textContent).toContain("1.5x time on each answer");
+    expect(notice?.textContent).toContain("up to 4:30");
+    expect(container.textContent).not.toContain(
+      "requires recorded video answers",
+    );
+    expect(
+      container.querySelector("[data-testid='typed-accommodation-note']"),
+    ).not.toBeNull();
+    expect(container.querySelector("select")).toBeNull();
+  });
+
   it("waits for a queued answer and then shows what the worker decided", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const media = {
