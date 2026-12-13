@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from alita import audit, oidc, rls, roster, sign_in_policy, throttle
+from alita import audit, mfa, oidc, rls, roster, sign_in_policy, throttle
 from alita.config import settings
 from alita.deps import SESSION_COOKIE, CurrentPrincipal, DbSession
 from alita.models import (
@@ -60,7 +60,30 @@ def me_payload(principal: CurrentPrincipal, db: DbSession) -> dict[str, Any]:
             {"institution_id": str(i), "institution": n, "role": r}
             for i, n, r in memberships
         ],
+        "two_step": {
+            "enabled": mfa.confirmed_factor(db, principal.user_id) is not None,
+            "required": mfa.required_for(db, principal.user_id),
+            "password_sign_in": principal.user.password_hash is not None,
+        },
     }
+
+
+def first_membership(
+    db: DbSession, user_id: uuid.UUID, blocked_id: uuid.UUID | None
+) -> Membership | None:
+    """The institution a password sign-in opens: the oldest active
+    membership, never in ``blocked_id``, the institution that requires its
+    own sign-in for this person's email (sign_in_policy). The caller has
+    bound the person (row-level security)."""
+    allowed = select(Membership).where(
+        Membership.user_id == user_id, Membership.status == "active"
+    )
+    if blocked_id is not None:
+        # A password never opens a session in an institution that requires
+        # its own sign-in for this email; another institution the person
+        # belongs to may still allow it.
+        allowed = allowed.where(Membership.institution_id != blocked_id)
+    return db.scalar(allowed.order_by(Membership.created_at).limit(1))
 
 
 @router.post("/login")
@@ -93,17 +116,11 @@ def login(
         # The password is proven: this person may see their own memberships
         # in every institution (row-level security), nothing else yet.
         rls.bind(db, user_id=user.id)
-    membership = None
-    if user and valid:
-        allowed = select(Membership).where(
-            Membership.user_id == user.id, Membership.status == "active"
-        )
-        if blocked is not None:
-            # A password never opens a session in an institution that
-            # requires its own sign-in for this email; another institution
-            # the person belongs to may still allow it.
-            allowed = allowed.where(Membership.institution_id != blocked[0].id)
-        membership = db.scalar(allowed.order_by(Membership.created_at).limit(1))
+    membership = (
+        first_membership(db, user.id, blocked[0].id if blocked else None)
+        if user and valid
+        else None
+    )
     if user is None or not valid or user.status != "active" or membership is None:
         if blocked is not None:
             _refuse_password(db, request, email, client, user, *blocked)
@@ -118,8 +135,29 @@ def login(
         )
         db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
-    throttle.record(db, email, client, succeeded=True)
     rls.bind(db, institution_id=membership.institution_id)
+    factor = mfa.confirmed_factor(db, user.id)
+    if factor is not None or mfa.required_for(db, user.id):
+        # The password is right but it is not enough: no session yet, only a
+        # short-lived challenge for the code (or, for an admin without an
+        # app, for setting one up). Nothing is recorded as a successful
+        # sign-in in the throttle until the second step passes, so wrong
+        # codes keep counting against this email and address.
+        purpose = mfa.CODE if factor is not None else mfa.ENROL
+        mfa.set_challenge_cookie(
+            response, mfa.open_challenge(db, user.id, purpose), purpose
+        )
+        audit.record(
+            db,
+            institution_id=membership.institution_id,
+            actor_id=user.id,
+            action="auth.mfa_challenge",
+            details={"step": purpose},
+            request_id=getattr(request.state, "request_id", None),
+        )
+        db.commit()
+        return {"ok": False, "next": f"mfa_{purpose}"}
+    throttle.record(db, email, client, succeeded=True)
     start_session(db, request, response, user.id, membership.institution_id)
     audit.record(
         db,

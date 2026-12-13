@@ -26,7 +26,9 @@ Pre-authentication lookups use narrow settings instead of a tenant: a row of
 ``auth_sessions``, ``account_setup_tokens`` or ``oidc_login_states`` becomes
 visible only to a transaction that presents that row's token hash, and
 ``app.user_id`` lets a proven person read their own memberships, links and
-setup links in other institutions. See docs/security/security-architecture.md.
+setup links in other institutions, and their own two-step sign-in factor
+(``app.mfa_challenge_hash`` finds a pending sign-in challenge). See
+docs/security/security-architecture.md.
 
 The background worker (``python -m alita.worker``) also connects as
 ``alita_app``. It claims a job and finds abandoned ones through two narrow
@@ -59,6 +61,7 @@ SETTINGS: dict[str, str] = {
     "session_token_hash": "app.session_token_hash",
     "setup_token_hash": "app.setup_token_hash",
     "oidc_state_hash": "app.oidc_state_hash",
+    "mfa_challenge_hash": "app.mfa_challenge_hash",
 }
 
 # Every table with an institution_id column. Each one has RLS enabled and a
@@ -98,6 +101,16 @@ TENANT_TABLES: tuple[str, ...] = (
 # institution directory is readable by all, but only the current
 # institution's settings can be changed.
 GLOBAL_RLS_TABLES: tuple[str, ...] = ("institutions",)
+
+# Global tables keyed to a person rather than an institution (migration
+# 0011, two-step sign-in): row level security shows a row only to a
+# transaction whose app.user_id is its owner (or, for a sign-in challenge,
+# that presents its token hash).
+USER_RLS_TABLES: tuple[str, ...] = (
+    "mfa_challenges",
+    "user_mfa_factors",
+    "user_mfa_recovery_codes",
+)
 
 _APPLY = text(
     "SELECT "
@@ -182,10 +195,12 @@ def enforcement_problems(connection: Connection) -> list[str]:
             "WHERE n.nspname = current_schema() AND c.relkind = 'r' "
             "AND c.relname = ANY(:tables)"
         ),
-        {"tables": [*TENANT_TABLES, *GLOBAL_RLS_TABLES]},
+        {"tables": [*TENANT_TABLES, *GLOBAL_RLS_TABLES, *USER_RLS_TABLES]},
     ).all()
     found = {r.relname for r in rows}
-    missing = sorted((set(TENANT_TABLES) | set(GLOBAL_RLS_TABLES)) - found)
+    missing = sorted(
+        (set(TENANT_TABLES) | set(GLOBAL_RLS_TABLES) | set(USER_RLS_TABLES)) - found
+    )
     if missing:
         problems.append("tables missing: " + ", ".join(missing))
     off = sorted(r.relname for r in rows if not r.relrowsecurity)

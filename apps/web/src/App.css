@@ -1910,3 +1910,34 @@ textarea:disabled {
 .clip-note-deleted {
   margin: 0 0 8px;
 }
+
+/* ---------- two-step sign-in ---------- */
+.two-step {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.two-step p {
+  margin: 0;
+}
+.setup-key {
+  font-size: 17px;
+  letter-spacing: 0.04em;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fbfcfe;
+  word-break: break-all;
+}
+.setup-uri {
+  display: block;
+  margin-top: 6px;
+  word-break: break-all;
+}
+.recovery-codes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 18px;
+  margin: 12px 0;
+  padding-left: 22px;
+}

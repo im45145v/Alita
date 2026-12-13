@@ -6,6 +6,7 @@ import importlib.util
 import logging
 import uuid
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import create_engine
@@ -16,12 +17,13 @@ from alita.models import Base
 
 VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
 MIGRATION = VERSIONS / "0010_row_level_security.py"
-# Later migrations that add tenant tables declare their own TENANT_TABLES and
+# Later migrations that add tables declare their own TENANT_TABLES and/or
 # GRANTS, frozen at their revision (found by name, so renumbering is safe).
 LATER_MIGRATIONS = sorted(p for p in VERSIONS.glob("*.py") if p.name > MIGRATION.name)
+MFA_MIGRATION = VERSIONS / "0012_admin_mfa.py"
 
 
-def _load(path: Path):  # type: ignore[no-untyped-def]
+def _load(path: Path) -> Any:
     spec = importlib.util.spec_from_file_location(path.stem, path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
@@ -42,6 +44,7 @@ def test_migration_covers_the_tables_and_keeps_evidence_append_only() -> None:
     migration = _load(MIGRATION)
     tenant_tables = set(migration.TENANT_TABLES)
     grants = dict(migration.GRANTS)
+    global_added: set[str] = set()
     # A later migration may add tenant tables, global tables (GRANTS only,
     # like two-step sign-in) or neither; each table is declared once.
     for module in (_load(path) for path in LATER_MIGRATIONS):
@@ -49,11 +52,19 @@ def test_migration_covers_the_tables_and_keeps_evidence_append_only() -> None:
         added_grants = dict(getattr(module, "GRANTS", {}))
         assert not tenant_tables & added_tenant
         assert not set(grants) & set(added_grants)
+        # Every tenant table it adds gets a grant decision there too.
+        assert added_tenant <= set(added_grants)
         tenant_tables |= added_tenant
+        global_added |= set(added_grants) - added_tenant
         grants.update(added_grants)
     assert tenant_tables == set(rls.TENANT_TABLES)
     # Every table gets an explicit grant decision except alembic_version.
     assert set(grants) == set(Base.metadata.tables)
+    # Global tables added later are the person-keyed two-step tables, with
+    # no institution_id (an owner policy instead, see below).
+    assert global_added == set(rls.USER_RLS_TABLES)
+    for table in global_added:
+        assert "institution_id" not in Base.metadata.tables[table].c
     # Recording deletions are evidence: append-only, like the turns.
     assert grants["recording_deletions"] == "SELECT, INSERT"
     for table in (
@@ -70,6 +81,22 @@ def test_migration_covers_the_tables_and_keeps_evidence_append_only() -> None:
     assert migration.GRANTS["background_jobs"] == "SELECT, INSERT, UPDATE"
     assert migration.GRANTS["institutions"] == "SELECT, UPDATE (configuration)"
     assert migration.down_revision == "0009_background_jobs"
+
+
+def test_two_step_tables_are_keyed_to_the_person() -> None:
+    # Global tables (no institution_id) holding a person's second factor:
+    # each has row level security with an owner policy, in the migration
+    # and in the startup check's list.
+    migration = _load(MFA_MIGRATION)
+    assert set(migration.USER_RLS_TABLES) == set(rls.USER_RLS_TABLES)
+    assert set(migration.GRANTS) == set(rls.USER_RLS_TABLES)
+    owned = {
+        t for t, _, cmd, using, _ in migration.POLICIES if using == migration.OWNER
+    }
+    assert owned == set(rls.USER_RLS_TABLES)
+    for table in rls.USER_RLS_TABLES:
+        assert "institution_id" not in Base.metadata.tables[table].c
+    assert migration.down_revision == "0011_recording_retention"
 
 
 def test_worker_scope_applies_whether_or_not_rls_is_enabled(

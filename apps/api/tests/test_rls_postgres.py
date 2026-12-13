@@ -25,7 +25,7 @@ from sqlalchemy import Engine, create_engine, select, text
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
 
-from alita import config, oidc, rls
+from alita import config, mfa, oidc, rls
 from alita.database import get_db
 from alita.demo import samples
 from alita.main import app
@@ -35,8 +35,11 @@ from alita.models import (
     ExternalIdentity,
     Institution,
     Membership,
+    MfaChallenge,
     OrgUnit,
     User,
+    UserMfaFactor,
+    UserMfaRecoveryCode,
 )
 from alita.security import hash_token
 from alita.seed import DEMO_PASSWORD, seed
@@ -132,6 +135,19 @@ def _login(email: str, password: str = DEMO_PASSWORD) -> TestClient:
         "/api/v1/auth/login", json={"email": email, "password": password}
     )
     assert response.status_code == 200, response.text
+    if response.json().get("next"):
+        from mfa_support import complete_login
+
+        owner = create_engine(PG_URL or "")
+        try:
+            complete_login(
+                client,
+                response.json(),
+                email,
+                sessionmaker(bind=owner, expire_on_commit=False),
+            )
+        finally:
+            owner.dispose()
     client.headers.update(CSRF)
     return client
 
@@ -591,6 +607,81 @@ def test_password_login_me_assignments_submission_and_review(
             )
         ).all()
         assert uploaded and set(uploaded) == {dim}
+
+
+def test_two_step_rows_are_visible_only_to_their_person(
+    owner: sessionmaker[Session], app_db: sessionmaker[Session]
+) -> None:
+    """user_mfa_factors, user_mfa_recovery_codes and mfa_challenges are
+    global (no institution_id): migration 0011 keys them to app.user_id, and
+    a challenge is found only by presenting its token hash."""
+    dim = _institution(owner, "dim")
+    challenge_hash = hash_token("a-challenge-token")
+    with owner() as db:
+        ids = dict(
+            db.execute(
+                select(User.email, User.id).where(
+                    User.email.in_(["admin@dim.edu", "aarav@dim.edu"])
+                )
+            ).all()
+        )
+        admin, student = ids["admin@dim.edu"], ids["aarav@dim.edu"]
+        for uid in (admin, student):
+            db.add(UserMfaFactor(user_id=uid, secret="plain$" + uid.hex[:16]))
+            db.add(UserMfaRecoveryCode(user_id=uid, code_hash=uid.hex))
+        db.add(
+            MfaChallenge(
+                user_id=admin,
+                token_hash=challenge_hash,
+                purpose="code",
+                expires_at=mfa.now() + timedelta(minutes=5),
+            )
+        )
+        db.commit()
+    tables = ("user_mfa_factors", "user_mfa_recovery_codes", "mfa_challenges")
+    with app_db() as db:
+        # Nobody proven, or only an institution: nothing.
+        assert [_count(db, t) for t in tables] == [0, 0, 0]
+        rls.bind(db, institution_id=dim)
+        assert [_count(db, t) for t in tables] == [0, 0, 0]
+    with app_db() as db:
+        rls.bind(db, user_id=admin)
+        assert db.scalars(select(UserMfaFactor.user_id)).all() == [admin]
+        assert db.scalars(select(UserMfaRecoveryCode.user_id)).all() == [admin]
+        # Changing or deleting someone else's factor touches nothing.
+        changed = db.execute(
+            text("UPDATE user_mfa_factors SET last_used_step = 1 WHERE user_id = :u"),
+            {"u": student},
+        )
+        assert changed.rowcount == 0  # type: ignore[attr-defined]
+        gone = db.execute(text("DELETE FROM user_mfa_recovery_codes"))
+        assert gone.rowcount == 1  # type: ignore[attr-defined]
+        db.rollback()
+    with app_db() as db:
+        rls.bind(db, user_id=admin)
+        db.add(UserMfaFactor(user_id=student, secret="plain$planted"))
+        with pytest.raises(ProgrammingError, match="row-level security"):
+            db.flush()
+    with app_db() as db:
+        rls.bind(db, mfa_challenge_hash=challenge_hash)
+        assert _count(db, "mfa_challenges") == 1
+        assert _count(db, "user_mfa_factors") == 0
+        # Finding the challenge is not enough to spend it.
+        spent = db.execute(text("UPDATE mfa_challenges SET used_at = now()"))
+        assert spent.rowcount == 0  # type: ignore[attr-defined]
+        rls.bind(db, mfa_challenge_hash=hash_token("another-token"))
+        assert _count(db, "mfa_challenges") == 0
+    with owner() as db:
+        for table in tables:
+            for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+                assert db.execute(
+                    text("SELECT has_table_privilege(:r, :t, :p)"),
+                    {"r": rls.APP_ROLE, "t": table, "p": privilege},
+                ).scalar_one()
+        assert not db.execute(
+            text("SELECT has_table_privilege(:r, 'user_mfa_factors', 'TRUNCATE')"),
+            {"r": rls.APP_ROLE},
+        ).scalar_one()
 
 
 def test_person_in_two_institutions_sees_both_memberships(

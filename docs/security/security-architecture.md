@@ -33,8 +33,9 @@ subject)`, never email alone.
 - Hash local passwords with Argon2id using a maintained implementation and
   current work-factor guidance; use generic login/reset responses, rate limits,
   and credential-stuffing controls.
-- Require MFA according to approved risk policy for privileged roles and
-  administrative operations; exact requirement remains unresolved.
+- Require MFA for privileged roles. Built for password sign-in (below):
+  required for anyone with an institution-wide permission, optional for
+  others. Step-up for individual administrative operations is not built.
 
 ### Institution sign-in with OpenID Connect (built)
 
@@ -138,6 +139,104 @@ subject)`, never email alone.
   so an admin can't use one to take over an account in use.
 - Failed setup-link attempts are counted per client address (limit 50 in 15
   minutes, generous for shared hostel networks).
+
+### Two-step sign-in (built, migration 0012)
+
+- **Factor.** TOTP (RFC 6238 over RFC 4226), built on the standard library
+  (`alita.totp`): 20 random bytes as base32, SHA-1, 6 digits, 30-second
+  step. A code is accepted for one step either side of the server clock and
+  only if its step is newer than the last step used, recorded with a
+  conditional `UPDATE`, so a code can't be replayed even inside its 30
+  seconds or by two racing requests. Candidates are compared in constant
+  time. RFC 4226 and RFC 6238 test vectors are in the test suite.
+- **Who must use it.** Anyone whose active memberships, in any institution,
+  carry an institution-wide permission (`TWO_STEP_REQUIRED_PERMISSIONS`:
+  `members.read`, `members.manage`, `audit.read`, `analytics.institution`,
+  `learning_goals.manage`), checked on permissions, not role names. Such a
+  person can't turn it off (they can move it to a new phone). Others may
+  opt in and out with a current code.
+- **Moving to a new phone.** Starting a move needs a current code from the
+  old app or an unused recovery code. The new secret is stored beside the
+  confirmed one as `pending_secret` (sealed the same way, same associated
+  data) with `pending_created_at`; the old factor and recovery codes stay
+  confirmed and required at sign-in throughout, so there is no window in
+  which a password alone could set up an app. The pending secret is never
+  checked at sign-in. A code from it within 15 minutes swaps it in with one
+  conditional `UPDATE` (only if the pending secret is still the one checked),
+  records that code's step as the last used one and issues new recovery
+  codes; after 15 minutes it is refused and cleared, and the person can
+  cancel at any time.
+- **Sign-in flow.** A correct password for someone with a confirmed factor,
+  or who must have one, opens no session. The server stores a challenge
+  (256-bit token, only its SHA-256 kept) and sets it as an `HttpOnly`,
+  `SameSite=Strict` cookie on `/api/v1/auth`: purpose `code` (5 minutes) or
+  `enrol` (15 minutes, admins without an app). A `code` challenge can only
+  be finished by `POST /auth/mfa/verify`; an `enrol` challenge can only
+  start and confirm enrolment, and confirming opens the session. Either is
+  single use (conditional `UPDATE` on `used_at`), allows 5 tries in all,
+  each spent by a conditional `UPDATE` before the code is checked so
+  concurrent requests can't share out more,
+  and a new password sign-in replaces it. The password step does not count
+  as a successful login in the throttle, so wrong codes keep counting
+  against the email and address (8 per pair, 20 per account from new
+  addresses, per 15 minutes) and a correct password can't reset them. Error
+  messages are generic ("That code did not work", "This sign-in step has
+  expired"). The second step opens the session in the same institution as the
+  password step: the oldest active membership, never in an institution that
+  requires its own sign-in for the person's email (SSO only), checked again
+  when the step finishes.
+- **Recovery codes.** Ten codes of 16 characters from a 31-letter alphabet
+  (about 79 bits), shown once, stored as SHA-256 of user id and code,
+  compared in constant time, each spent with a conditional `UPDATE`. Making
+  a new set (with a current code) replaces the old one.
+- **Secret storage.** The secret must be readable to check codes, so it
+  can't be hashed. With `MFA_SECRET_KEY` set (base64 of 32 random bytes) it
+  is encrypted with AES-256-GCM from the `cryptography` package under a
+  random 96-bit nonce, with the factor's user id as associated data, so a
+  stored secret can't be read without the key or moved to another account.
+  Stored as `v2$` + base64(nonce, ciphertext and tag); the prefix lets the
+  format change. An earlier draft's `v1$` format (an HMAC-SHA256 keystream
+  written by hand, never released) is no longer read and fails as
+  unreadable, logged as `mfa_secret_unreadable`. The API refuses to start
+  with a malformed key, or with no key in production; in development
+  without a key the secret is stored readable (`plain$`), logged as
+  `mfa_secret_key_missing`, and encrypted the next time it is used once a
+  key is set. The key lives in the environment, not a KMS, and there is no
+  rotation yet. Secrets and codes never reach logs or audit details, and
+  responses that carry them are `Cache-Control: no-store`.
+- **OIDC.** Institution sign-in never asks for a TOTP code: the provider
+  owns factors for its people. A person with both a password and a provider
+  link still needs the code for password sign-in.
+- **Row-level security.** The three tables are global (keyed to the user,
+  as `users` is) and have RLS with owner policies:
+  `user_id = alita_current_user()` for every command, plus
+  `mfa_challenge_by_hash` (SELECT where `token_hash` equals
+  `app.mfa_challenge_hash`). `app.user_id` is bound only after a password,
+  a session or a challenge has proven the person, so before that no factor
+  is visible, and one person's request can never read or change another
+  person's factor even through a query bug. `alita_app` has SELECT, INSERT,
+  UPDATE and DELETE on these three tables only.
+- **Audit.** `auth.mfa_challenge`, `auth.login` (with `second_step`: totp,
+  recovery_code or enrolled), `auth.mfa_verify` and `auth.mfa_enrol`
+  failures, `auth.mfa_throttled`, `auth.mfa_enrolment_started`,
+  `auth.mfa_enabled`, `auth.mfa_recovery_code_used` (with the number left),
+  `auth.mfa_recovery_codes_replaced`, `auth.mfa_replace_started`,
+  `auth.mfa_replaced`, `auth.mfa_replace_cancelled`, `auth.mfa_replace`
+  failures,
+  `auth.mfa_code_check` failures and `auth.mfa_disabled`, in the person's
+  sign-in institution.
+- **Limits.** First-use enrolment trusts whoever holds the password: if
+  someone else knows an admin's password before the admin sets up an app,
+  they can enrol theirs first (the admin would then be asked for a code at
+  their next sign-in instead of setup, and should report it). Turning it on
+  or moving it from a signed-in session does not ask for the password
+  again, so a stolen session can enrol an attacker's app on an account that
+  had none. Enforced at sign-in: a session opened before the requirement
+  applied (or before a person became an admin) lasts until it expires. No
+  WebAuthn or passkeys, no "remember this device", no step-up for sensitive
+  actions, and no admin or operator reset for someone who loses the phone
+  and every recovery code. Expired challenges are deleted per person at
+  their next sign-in, not by a sweeper.
 
 ### Token proposal
 
@@ -266,6 +365,9 @@ behaviour is unchanged.
     (`institution_directory`), but `own_institution_settings` lets an
     `UPDATE` reach only the current institution's row.
   - `users` and `login_attempts` are global and have no RLS.
+  - `user_mfa_factors`, `user_mfa_recovery_codes` and `mfa_challenges`
+    are global but have RLS keyed to `app.user_id` (two-step sign-in,
+    above).
 - **Background worker.** `python -m alita.worker` connects as `alita_app`
   with `DB_RLS=true`, like the API, never as the owner. It has no request,
   so it can't know an institution before it has a job. Two
@@ -421,7 +523,7 @@ Alita holds. `alita.retention` deletes them on a per-institution schedule:
 
 ## Unresolved security decisions
 
-IdP/broker and provisioning, local login, MFA, password rules, exact token
+IdP/broker and provisioning, local login, MFA beyond TOTP for password sign-in, password rules, exact token
 transport/lifetimes/keys, permission catalog/delegation, support break-glass,
 RLS vs dedicated databases, privileged DB access, data residency, encryption
 key ownership, audio/transcript consent, transcript and document retention

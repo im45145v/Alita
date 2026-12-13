@@ -17,6 +17,10 @@ or microphone, the run uses honest fixtures:
 """
 
 import argparse
+import base64
+import hashlib
+import hmac
+import struct
 import sys
 import time
 from pathlib import Path
@@ -71,9 +75,31 @@ def shot(page: Page, out: Path, name: str, full: bool = True) -> None:
     print("screenshot", name)
 
 
+def totp_now(secret: str) -> str:
+    """RFC 6238 code (SHA-1, 6 digits, 30 s), as an authenticator app."""
+    key = base64.b32decode(secret.replace(" ", "") + "=" * (-len(secret.replace(" ", "")) % 8))
+    mac = hmac.new(key, struct.pack(">Q", int(time.time() // 30)), hashlib.sha1).digest()
+    offset = mac[-1] & 0x0F
+    number = struct.unpack(">I", mac[offset : offset + 4])[0] & 0x7FFFFFFF
+    return str(number % 1_000_000).zfill(6)
+
+
 def login(page: Page, base: str, who: str) -> None:
     page.goto(f"{base}/#/")
     page.get_by_role("button", name=who).click()
+    setup = page.get_by_role("heading", name="Set up two-step sign-in")
+    code_step = page.get_by_role("heading", name="Two-step sign-in", exact=True)
+    expect(page.get_by_role("button", name="Sign out").or_(setup).or_(code_step)).to_be_visible()
+    if code_step.is_visible():
+        sys.exit("The demo admin already set up two-step sign-in; reseed the demo database")
+    if setup.is_visible():
+        # Admins must set up an authenticator app on their first sign-in.
+        page.get_by_role("button", name="Start setup").click()
+        secret = page.get_by_label("Setup key").inner_text()
+        page.get_by_label("Enter the 6-digit code").fill(totp_now(secret))
+        page.get_by_role("button", name="Turn on two-step sign-in").click()
+        expect(page.get_by_label("Recovery codes")).to_be_visible()
+        page.get_by_role("button", name="I have saved my codes").click()
     expect(page.get_by_role("button", name="Sign out")).to_be_visible()
 
 

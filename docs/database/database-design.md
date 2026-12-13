@@ -421,6 +421,19 @@ The background worker also runs as `alita_app`; it claims and recovers jobs
 through two `SECURITY DEFINER` functions on `background_jobs` that return only
 a job's id and institution, then scopes itself to that institution.
 
+**Two-step sign-in (migration 0012, built):** three global tables keyed to
+the person, not the institution, because an authenticator app belongs to the
+person whichever institutions they work in. `user_mfa_factors` (one per user:
+TOTP secret, AES-256-GCM encrypted or plain in development, `confirmed_at`, `last_used_step` for replay
+refusal, and `pending_secret` with `pending_created_at` while moving to a new
+phone: sealed like the secret, never used to sign in, swapped in only once
+confirmed within 15 minutes), `user_mfa_recovery_codes` (salted SHA-256, `used_at`) and
+`mfa_challenges` (token SHA-256, purpose `code` or `enrol`, attempts,
+expiry, `used_at`). All reference `users` with `ON DELETE CASCADE`. They
+have no `institution_id`, so no `tenant_isolation`; instead RLS policies show
+a row only when `app.user_id` is its owner, and a challenge also by its token
+hash (`app.mfa_challenge_hash`). Listed in `alita.rls.USER_RLS_TABLES`.
+
 RLS provides no protection from superuser/migration credentials or unprotected
 object URLs. Keep privileged credentials separate; sign object access only
 after authorization, with short expiry and exact object/version scope.
