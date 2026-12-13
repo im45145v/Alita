@@ -11,6 +11,7 @@ with the institution's IT team, not from the institution admin screens.
     python -m alita.sso list
     python -m alita.sso disable dim-google
     python -m alita.sso enable dim-google
+    python -m alita.sso policy dim --sso-only on     # or off; no flag: show
 
 The client secret itself goes in the API's environment under the name given
 with --secret-env; it is never stored in the database.
@@ -21,14 +22,24 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from alita import audit
-from alita.models import IdentityProvider, Institution
+from alita import audit, oidc, rls, sign_in_policy
+from alita.models import (
+    AccountSetupToken,
+    AuthSession,
+    IdentityProvider,
+    Institution,
+    Membership,
+    User,
+)
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$")
 ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{2,119}$")
@@ -106,6 +117,7 @@ def add_provider(
     )
     db.add(provider)
     db.flush()
+    ended = _recovered(db, institution.id)
     audit.record(
         db,
         institution_id=institution.id,
@@ -113,7 +125,7 @@ def add_provider(
         action="sso.provider_added",
         target_type="identity_provider",
         target_id=provider.id,
-        details={"slug": slug, "issuer": issuer, "domains": domains},
+        details={"slug": slug, "issuer": issuer, "domains": domains, **ended},
     )
     return provider
 
@@ -123,6 +135,7 @@ def set_enabled(db: Session, slug: str, enabled: bool) -> IdentityProvider:
     if provider is None:
         raise ConfigError(f"No provider with slug {slug!r}.")
     provider.enabled = enabled
+    ended = _recovered(db, provider.institution_id) if enabled else {}
     audit.record(
         db,
         institution_id=provider.institution_id,
@@ -130,9 +143,181 @@ def set_enabled(db: Session, slug: str, enabled: bool) -> IdentityProvider:
         action="sso.provider_enabled" if enabled else "sso.provider_disabled",
         target_type="identity_provider",
         target_id=provider.id,
-        details={"slug": slug},
+        details={"slug": slug, **ended},
     )
     return provider
+
+
+@dataclass
+class PolicyReport:
+    institution: str
+    sso_only: bool
+    changed: bool
+    providers: list[str]
+    covered_members: int
+    covered_never_used_sso: int
+    revoked_setup_links: int = 0
+    ended_sessions: int = 0
+
+    def lines(self) -> list[str]:
+        state = "institution account only" if self.sso_only else "password allowed"
+        verb = "is now" if self.changed else "is already" if self.sso_only else "is"
+        out = [f"Sign-in at {self.institution} {verb}: {state}."]
+        out.append(
+            "Enabled providers: "
+            + (", ".join(self.providers) or "none")
+            + (
+                ""
+                if self.providers or not self.sso_only
+                else " (nobody is covered, so passwords work again)"
+            )
+        )
+        if self.sso_only:
+            out.append(
+                f"Covered members: {self.covered_members}, of whom "
+                f"{self.covered_never_used_sso} have never used institution "
+                "sign-in."
+            )
+        if self.changed and self.sso_only:
+            out.append(
+                f"Revoked {self.revoked_setup_links} unused setup links and "
+                f"ended {self.ended_sessions} sessions of covered members."
+            )
+        return out
+
+
+def _institution(db: Session, slug: str) -> Institution:
+    institution = db.scalar(select(Institution).where(Institution.slug == slug))
+    if institution is None:
+        raise ConfigError(f"No institution with slug {slug!r}.")
+    return institution
+
+
+def _covered_members(db: Session, institution: Institution) -> list[User]:
+    domains = sign_in_policy.covered_domains(db, institution)
+    if not domains:
+        return []
+    people = db.scalars(
+        select(User)
+        .join(Membership, Membership.user_id == User.id)
+        .where(
+            Membership.institution_id == institution.id,
+            Membership.status == "active",
+        )
+        .distinct()
+    )
+    return [u for u in people if oidc.email_domain(u.email) in domains]
+
+
+def sign_in_policy_report(
+    db: Session, institution_slug: str, *, changed: bool = False
+) -> PolicyReport:
+    institution = _institution(db, institution_slug)
+    covered = _covered_members(db, institution)
+    linked = oidc.linked_users(db, [u.id for u in covered])
+    return PolicyReport(
+        institution=institution.slug,
+        sso_only=sign_in_policy.sso_only(institution),
+        changed=changed,
+        providers=[
+            p.slug for p in sign_in_policy.enabled_providers(db, institution.id)
+        ],
+        covered_members=len(covered),
+        covered_never_used_sso=sum(1 for u in covered if u.id not in linked),
+    )
+
+
+def end_covered_access(db: Session, institution: Institution) -> tuple[int, int]:
+    """Revoke covered members' unused setup links and end their sessions in
+    this institution. Called whenever the policy comes into effect for more
+    people: the policy is turned on, or (while it is on) a provider is
+    enabled again or added, since sessions opened with a password in the
+    meantime would otherwise outlive the policy. Returns (links, sessions)."""
+    rls.bind(db, institution_id=institution.id)
+    revoked = ended = 0
+    when = datetime.now(UTC)
+    ids = [u.id for u in _covered_members(db, institution)]
+    if not ids:
+        return revoked, ended
+    for token in db.scalars(
+        select(AccountSetupToken).where(
+            AccountSetupToken.institution_id == institution.id,
+            AccountSetupToken.user_id.in_(ids),
+            AccountSetupToken.used_at.is_(None),
+            AccountSetupToken.revoked_at.is_(None),
+        )
+    ):
+        token.revoked_at = when
+        revoked += 1
+    for session in db.scalars(
+        select(AuthSession).where(
+            AuthSession.institution_id == institution.id,
+            AuthSession.user_id.in_(ids),
+            AuthSession.revoked_at.is_(None),
+            AuthSession.expires_at > when,
+        )
+    ):
+        session.revoked_at = when
+        ended += 1
+    return revoked, ended
+
+
+def _recovered(db: Session, institution_id: uuid.UUID) -> dict[str, int]:
+    """After a provider is enabled or added: end what passwords gave covered
+    members while the policy was not in effect for them."""
+    institution = db.get(Institution, institution_id)
+    if institution is None or not sign_in_policy.sso_only(institution):
+        return {}
+    db.flush()
+    revoked, ended = end_covered_access(db, institution)
+    return {"revoked_setup_links": revoked, "ended_sessions": ended}
+
+
+def set_sign_in_policy(
+    db: Session, institution_slug: str, *, sso_only: bool
+) -> PolicyReport:
+    """Turn "institution account only" on or off for one institution.
+
+    Turning it on needs an enabled provider, and ends what a password or a
+    setup link already gave covered members here: their unused setup links
+    are revoked and their sessions in this institution end (sessions don't
+    record how they were opened). Passwords are kept, so turning the policy
+    off again, or disabling the provider, restores password sign-in. Only
+    this institution's rows are touched."""
+    institution = _institution(db, institution_slug)
+    rls.bind(db, institution_id=institution.id)
+    previous = sign_in_policy.sso_only(institution)
+    if previous == sso_only:
+        return sign_in_policy_report(db, institution_slug)
+    if sso_only and not sign_in_policy.enabled_providers(db, institution.id):
+        raise ConfigError(
+            f"{institution.slug} has no enabled sign-in provider. Add or enable "
+            "one first, or its people could not sign in at all."
+        )
+    sign_in_policy.set_sso_only(institution, sso_only)
+    db.flush()
+    revoked = ended = 0
+    if sso_only:
+        revoked, ended = end_covered_access(db, institution)
+    audit.record(
+        db,
+        institution_id=institution.id,
+        actor_id=None,
+        action="sso.policy_changed",
+        target_type="institution",
+        target_id=institution.id,
+        details={
+            "sso_only": sso_only,
+            "previous": previous,
+            "revoked_setup_links": revoked,
+            "ended_sessions": ended,
+            "by": "operator",
+        },
+    )
+    report = sign_in_policy_report(db, institution_slug, changed=True)
+    report.revoked_setup_links = revoked
+    report.ended_sessions = ended
+    return report
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -160,6 +345,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     for verb in ("enable", "disable"):
         sub = commands.add_parser(verb, help=f"{verb.capitalize()} a provider")
         sub.add_argument("slug")
+    policy = commands.add_parser(
+        "policy", help="Show or set an institution's sign-in policy"
+    )
+    policy.add_argument("institution", help="Institution slug")
+    policy.add_argument(
+        "--sso-only",
+        choices=("on", "off"),
+        help="on: institution account only for covered domains; off: passwords too",
+    )
     args = parser.parse_args(argv)
 
     from alita.database import SessionLocal
@@ -198,10 +392,31 @@ def main(argv: Sequence[str] | None = None) -> int:
                         f"{provider.slug}\t{institution}\t{state}\t"
                         f"{provider.issuer}\t{','.join(provider.email_domains)}"
                     )
+            elif args.command == "policy":
+                report: PolicyReport
+                if args.sso_only is None:
+                    report = sign_in_policy_report(db, args.institution)
+                else:
+                    report = set_sign_in_policy(
+                        db, args.institution, sso_only=args.sso_only == "on"
+                    )
+                    db.commit()
+                print("\n".join(report.lines()))
             else:
-                set_enabled(db, args.slug, args.command == "enable")
+                provider = set_enabled(db, args.slug, args.command == "enable")
                 db.commit()
                 print(f"{args.slug} {args.command}d.")
+                owner = db.get(Institution, provider.institution_id)
+                if (
+                    owner is not None
+                    and sign_in_policy.sso_only(owner)
+                    and not sign_in_policy.enabled_providers(db, owner.id)
+                ):
+                    print(
+                        f"{owner.slug} requires institution sign-in, but it "
+                        "has no enabled provider now, so its people can use "
+                        "passwords again."
+                    )
         except ConfigError as exc:
             print(exc, file=sys.stderr)
             return 2

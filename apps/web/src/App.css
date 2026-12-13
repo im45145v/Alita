@@ -374,6 +374,10 @@ textarea:disabled {
   background: var(--good-soft);
   color: var(--good);
 }
+.alert-info {
+  background: var(--info-soft);
+  color: var(--info);
+}
 .loading {
   display: flex;
   align-items: center;

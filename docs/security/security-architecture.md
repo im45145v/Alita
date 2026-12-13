@@ -71,9 +71,51 @@ subject)`, never email alone.
   as anyone on that institution's roster. Each email domain maps to one
   provider. Every change and every sign-in, linked or refused, is audited
   with a reason code; tokens and secrets are never logged.
-- Not yet: SAML, MFA, requiring SSO instead of passwords for an
-  institution, checking Google's `hd` claim, back-channel logout, and an
-  admin screen for providers with domain verification.
+- Not yet: SAML, MFA, checking Google's `hd` claim, back-channel logout,
+  and an admin screen for providers with domain verification.
+
+### Institution account only (SSO-only policy, built)
+
+- Stored per institution as `institutions.configuration.sign_in.sso_only`
+  (`alita/sign_in_policy.py`). Only the platform operator changes it
+  (`python -m alita.sso policy <slug> --sso-only on|off`), for the same
+  reason providers are operator-only: whoever controls the policy controls
+  access. Admins see it read-only (`GET /admin/sign-in-policy`). The admin
+  settings endpoint that shares the column accepts only its own keys.
+- Covered: a member of institution I whose email domain belongs to one of
+  I's enabled providers, while I has the policy on. A domain maps to one
+  provider, so an email is covered by at most one institution.
+- Password sign-in never opens a session in I for a covered email. Login
+  picks the oldest active membership that is still allowed, so a person who
+  also belongs to an institution without the policy can sign in there with
+  a password; another institution's policy never changes who may sign in to
+  yours. Any future institution switcher must apply the same rule.
+- No enumeration and no password oracle: every refused attempt for an email
+  in a covered domain gets the same 403 (`code: sso_required`), whether the
+  account exists or the password was right. The decision depends only on the
+  email's domain plus, for a correct password, the person's other
+  memberships. The password is always hashed (a dummy hash for unknown
+  emails), and the domain lookup runs for every attempt. Refusals count
+  toward the login throttle and are audited in I as
+  `auth.password_login_refused` with the provider, never the password or
+  whether it was right. The actor is recorded only for members of I.
+- Setup links are not issued to covered people (admin reissue returns 409
+  with the reason; roster import creates the account without a link and
+  says so), and a link issued earlier is refused on use with an explanation
+  (`account.setup_refused`).
+- Turning the policy on requires an enabled provider, revokes covered
+  members' unused setup links in I and ends their sessions in I (sessions
+  don't record how they were opened). Each change is audited as
+  `sso.policy_changed` with the counts. The same happens when, with the
+  policy on, a provider is enabled again or a new provider adds domains, so
+  sessions opened with a password during break-glass end when it is over
+  (counts in `sso.provider_enabled` and `sso.provider_added`).
+- Break-glass: passwords are kept, so the operator can turn the policy off,
+  or disable the provider (with no enabled provider nobody is covered), and
+  people with a password can sign in again. We chose this over an admin
+  exception because admin accounts are the ones an institution most wants
+  behind its own sign-in and MFA. Accounts that never set a password still
+  need a setup link after the policy is off.
 
 ### Roster import and account setup links (built)
 

@@ -127,4 +127,49 @@ describe("AdminRoster", () => {
     expect(container.textContent).toContain("shown once");
     expect(container.textContent).toContain("Import finished: 1 new account");
   });
+
+  it("hides setup links for people who must use institution sign-in", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("/admin/sign-in-policy"))
+        return respond({
+          sso_only: true,
+          in_effect: true,
+          covered_domains: ["dim.edu"],
+          providers: [{ name: "DIM single sign-on", domains: ["dim.edu"] }],
+        });
+      if (url.includes("/admin/members"))
+        return respond([
+          {
+            id: "u1",
+            name: "Isha Kapoor",
+            email: "isha@dim.edu",
+            role: "Student",
+            account: "setup_pending",
+            sign_in: "institution",
+          },
+          {
+            id: "u2",
+            name: "Guest Student",
+            email: "guest@gmail.com",
+            role: "Student",
+            account: "setup_pending",
+            sign_in: "any",
+          },
+        ]);
+      return respond([]);
+    });
+    await act(async () => root.render(<AdminRoster />));
+    const text = container.textContent ?? "";
+    expect(text).toContain("Sign-in: institution account only for email");
+    expect(text).toContain("dim.edu");
+    expect(text).toContain("Only the platform operator can change");
+    const rows = [...container.querySelectorAll("tbody tr")];
+    const isha = rows.find((r) => r.textContent?.includes("Isha Kapoor"));
+    const guest = rows.find((r) => r.textContent?.includes("Guest Student"));
+    expect(isha?.textContent).toContain("Sign-in: institution account only");
+    expect(isha?.querySelector("button")).toBeNull();
+    expect(guest?.querySelector("button")?.textContent).toBe("New setup link");
+    expect(text).not.toMatch(/[—!]/);
+  });
 });

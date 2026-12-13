@@ -16,7 +16,9 @@ Columns (header row required, names are case-insensitive):
 * ``roll_number``: the institution's own identifier (optional). Aliases:
   ``roll``, ``external_ref``.
 
-New people get an account with no password and a one-time setup link. An
+New people get an account with no password and a one-time setup link,
+unless the institution allows only its own sign-in for their email domain
+(``alita.sign_in_policy``): they sign in with the institution account. An
 email that already has an account at another institution is refused: emails
 are global in Alita and login picks one institution, so linking accounts
 across tenants needs SSO (next priority), not a CSV.
@@ -36,10 +38,11 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from alita import oidc, rls
+from alita import oidc, rls, sign_in_policy
 from alita.config import settings
 from alita.models import (
     AccountSetupToken,
+    Institution,
     Membership,
     OrgUnit,
     UnitMembership,
@@ -176,6 +179,7 @@ def plan(db: Session, institution_id: uuid.UUID, rows: list[RowPlan]) -> None:
     emails = [r.email for r in rows if r.email]
     users = {u.email: u for u in db.scalars(select(User).where(User.email.in_(emails)))}
     signs_in_with_sso = oidc.linked_users(db, [u.id for u in users.values()])
+    institution_only = _institution_only(db, institution_id, emails)
     user_ids = [u.id for u in users.values()]
     memberships: dict[uuid.UUID, list[Membership]] = {}
     for m in db.scalars(
@@ -241,6 +245,8 @@ def plan(db: Session, institution_id: uuid.UUID, rows: list[RowPlan]) -> None:
                 errors.append("Roll number already belongs to someone else here.")
             row.action = "create"
             row.new_courses = list(row.courses)
+            if row.email in institution_only:
+                row.notes.append(INSTITUTION_ONLY_NOTE)
         else:
             row.user_id = user.id
             mine = memberships.get(user.id, [])
@@ -277,7 +283,9 @@ def plan(db: Session, institution_id: uuid.UUID, rows: list[RowPlan]) -> None:
                     row.notes.append(
                         f"Name on file is {user.display_name}; it stays as is."
                     )
-                if user.password_hash is None and user.id not in signs_in_with_sso:
+                if row.email in institution_only:
+                    row.notes.append(INSTITUTION_ONLY_NOTE)
+                elif user.password_hash is None and user.id not in signs_in_with_sso:
                     row.notes.append("Account not set up yet.")
                 row.new_courses = (
                     [
@@ -294,6 +302,20 @@ def plan(db: Session, institution_id: uuid.UUID, rows: list[RowPlan]) -> None:
                 row.action = "update" if row.new_courses or needs_roll else "unchanged"
         if errors:
             row.action = "error"
+
+
+INSTITUTION_ONLY_NOTE = (
+    "Signs in with the institution account only, so no setup link is issued."
+)
+
+
+def _institution_only(
+    db: Session, institution_id: uuid.UUID, emails: list[str]
+) -> set[str]:
+    institution = db.get(Institution, institution_id)
+    if institution is None:
+        return set()
+    return sign_in_policy.covered_emails(db, institution, emails)
 
 
 def summary(rows: list[RowPlan]) -> dict[str, int]:
@@ -359,6 +381,8 @@ def apply(
         )
     }
     links: list[dict[str, Any]] = []
+    # People who may only use institution sign-in get no setup link.
+    institution_only = _institution_only(db, institution_id, [r.email for r in rows])
     for row in rows:
         if row.action == "unchanged":
             continue
@@ -375,22 +399,23 @@ def apply(
                 )
             )
             row.user_id = user.id
-            token, expires = issue_setup_token(
-                db,
-                institution_id=institution_id,
-                user_id=user.id,
-                created_by=actor_id,
-            )
-            links.append(
-                {
-                    "user_id": str(user.id),
-                    "email": row.email,
-                    "name": row.name,
-                    "role": row.role,
-                    "link": setup_link(token),
-                    "expires_at": expires.isoformat(),
-                }
-            )
+            if row.email not in institution_only:
+                token, expires = issue_setup_token(
+                    db,
+                    institution_id=institution_id,
+                    user_id=user.id,
+                    created_by=actor_id,
+                )
+                links.append(
+                    {
+                        "user_id": str(user.id),
+                        "email": row.email,
+                        "name": row.name,
+                        "role": row.role,
+                        "link": setup_link(token),
+                        "expires_at": expires.isoformat(),
+                    }
+                )
         else:
             assert row.user_id is not None
             membership = db.scalar(
