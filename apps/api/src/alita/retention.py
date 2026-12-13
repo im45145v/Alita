@@ -120,6 +120,57 @@ def recording_days(institution: Institution) -> int | None:
     return days if valid_days(days) else None
 
 
+# ---------------------------------------------------------------------------
+# Notice at consent
+#
+# The viva consent step tells the student what is recorded, who can watch it
+# and how long it is kept, from the policy of the student's own institution.
+# The notice the student agreed to is stored with the consent
+# (``interviews.media.agreed_notice``) and in the device check's audit row,
+# and a later change of policy never rewrites it.
+
+NOTICE_WHAT = "Your answers are recorded on video and transcribed to text."
+NOTICE_WHO = (
+    "Only you and the faculty who teach this course can watch your recordings. "
+    "Each time faculty open one, it is recorded in your institution's audit log."
+)
+
+
+def notice_id(days: int | None) -> str:
+    """A short stable id for the notice, sent back by the client at consent."""
+    return "keep" if days is None else f"days:{days}"
+
+
+def how_long_text(days: int | None) -> str:
+    if days is None:
+        return "Your institution keeps recordings until it deletes them."
+    return (
+        f"Your recordings are deleted {days} days after your result is released. "
+        "The transcript of your answers is kept with your result."
+    )
+
+
+def consent_notice(institution: Institution | None) -> dict[str, Any]:
+    """The recording notice to show at consent, for this institution now."""
+    days = recording_days(institution) if institution else None
+    return {
+        "id": notice_id(days),
+        "recording_days": days,
+        "what": NOTICE_WHAT,
+        "who": NOTICE_WHO,
+        "how_long": how_long_text(days),
+    }
+
+
+def agreed_notice(notice: dict[str, Any]) -> dict[str, Any]:
+    """What is stored with the consent: the retention part, as shown."""
+    return {
+        "id": notice["id"],
+        "recording_days": notice["recording_days"],
+        "how_long": notice["how_long"],
+    }
+
+
 def set_recording_days(institution: Institution, days: int | None) -> None:
     if days is not None and not valid_days(days):
         raise ValueError(f"recording_days must be {MIN_DAYS} to {MAX_DAYS}")

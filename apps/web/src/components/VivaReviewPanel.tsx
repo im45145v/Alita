@@ -142,6 +142,9 @@ function ClipNote({ turn, failed }: { turn: Turn; failed: boolean }) {
   else if (state === "missing")
     text =
       "The recording for this answer is not available. Read the transcript instead.";
+  else if (state === "typed" && turn.meta?.media?.accommodation?.typed_allowed)
+    text =
+      "Typed answer, allowed by an accommodation set by course staff. This is not an integrity signal.";
   else if (state === "typed") {
     const reason =
       turn.media?.fallback_reason ?? turn.meta?.media?.fallback_reason;

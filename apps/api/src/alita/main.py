@@ -16,10 +16,12 @@ from alita.config import settings
 from alita.database import get_engine
 from alita.health import router as health_router
 from alita.logging_config import configure_logging
+from alita.routers.accommodations import router as accommodations_router
 from alita.routers.admin import router as admin_router
 from alita.routers.analytics import router as analytics_router
 from alita.routers.assignments import router as assignments_router
 from alita.routers.auth import router as auth_router
+from alita.routers.calibration import router as calibration_router
 from alita.routers.learning_goals import router as learning_goals_router
 from alita.routers.mfa import router as mfa_router
 from alita.routers.review import router as review_router
@@ -87,6 +89,8 @@ app.include_router(analytics_router)
 app.include_router(viva_media_router)
 app.include_router(review_router)
 app.include_router(learning_goals_router)
+app.include_router(calibration_router)
+app.include_router(accommodations_router)
 
 
 @app.get("/api/v1/meta", tags=["meta"])

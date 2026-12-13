@@ -127,6 +127,10 @@ def analyse(pending: dict[str, Any], question_meta: dict[str, Any]) -> Processed
     elapsed = float(pending.get("seconds_since_question") or 0.0)
     client_ms = int(pending.get("client_duration_ms") or 0)
     delay = round(elapsed - (duration or client_ms / 1000), 1)
+    # The accommodation was looked up on the server at upload time. Extra
+    # time lengthens the answer itself, not the gap before it, so the "long
+    # gap" threshold is the same for every student.
+    accommodation = pending.get("accommodation") or None
     if delay > LONG_DELAY_SECONDS:
         flags.append("long_delay_before_answer")
 
@@ -150,6 +154,8 @@ def analyse(pending: dict[str, Any], question_meta: dict[str, Any]) -> Processed
         "signals": signals,
         "flags": flags,
     }
+    if accommodation:
+        media["accommodation"] = dict(accommodation)
     if pending.get("job_id"):
         media["processed_by"] = "worker"
     return Processed(text=text, media=media, flags=flags)

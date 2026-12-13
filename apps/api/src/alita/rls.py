@@ -74,6 +74,8 @@ TENANT_TABLES: tuple[str, ...] = (
     "audit_logs",
     "auth_sessions",
     "background_jobs",
+    "blind_marks",
+    "calibration_items",
     "criterion_learning_goals",
     "criterion_recommendations",
     "document_chunks",
@@ -95,6 +97,7 @@ TENANT_TABLES: tuple[str, ...] = (
     "submission_versions",
     "submissions",
     "unit_memberships",
+    "viva_accommodations",
 )
 
 # Global tables that also have row level security (migration 0010): the

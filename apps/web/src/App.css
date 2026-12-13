@@ -1414,6 +1414,11 @@ textarea:disabled {
   width: auto;
   margin-top: 3px;
 }
+.recording-notice {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+  line-height: 1.45;
+}
 .meter {
   width: 180px;
   height: 8px;
@@ -1909,6 +1914,47 @@ textarea:disabled {
 }
 .clip-note-deleted {
   margin: 0 0 8px;
+}
+
+.blind-descriptors {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 12px;
+  font-size: 13px;
+}
+
+.blind-descriptors div {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 8px;
+}
+
+.blind-descriptors dt {
+  font-weight: 600;
+}
+
+.blind-descriptors dd {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* Viva accommodations (course staff form, student notice) */
+.accommodation-form {
+  display: grid;
+  gap: 8px;
+  max-width: 360px;
+}
+.accommodation-notice {
+  border-left: 3px solid var(--info);
+  background: var(--info-soft);
+  padding: 8px 12px;
+  margin: 8px 0;
+}
+.accommodation-notice p {
+  margin: 2px 0;
+}
+.flag-note::before {
+  background: var(--info);
 }
 
 /* ---------- two-step sign-in ---------- */

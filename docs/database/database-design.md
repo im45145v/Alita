@@ -393,6 +393,21 @@ authorization evidence from request bodies.
   `institutions.configuration.aol` (`meets_at`, `exceeds_at`; defaults 60 and
   80).
 
+## Viva accommodations (built)
+
+- `viva_accommodations` (migration `0013_viva_accommodations`): one row per
+  student per course (unique on `(course_id, student_id)`), set by course
+  faculty or an institution admin. `time_multiplier` (1.0, 1.25, 1.5 or 2.0
+  of the answer cap), `typed_allowed`, `staff_note` (staff only, never sent
+  to the student or written to the audit log), `updated_by`, timestamps.
+  `course_id` has a composite tenant key to `organization_units` (listed in
+  `TENANT_REFERENCES`); the table is in `rls.TENANT_TABLES` with a
+  `tenant_isolation` policy. These are settings, not evidence: `alita_app`
+  may update and delete rows, every change is an `accommodation.set` or
+  `accommodation.removed` audit event, and each viva answer copies the
+  accommodation that applied into its append-only turn meta
+  (`media.accommodation`).
+
 ## Tenant isolation and RLS
 
 Proposed shared-database controls:
@@ -421,7 +436,7 @@ The background worker also runs as `alita_app`; it claims and recovers jobs
 through two `SECURITY DEFINER` functions on `background_jobs` that return only
 a job's id and institution, then scopes itself to that institution.
 
-**Two-step sign-in (migration 0012, built):** three global tables keyed to
+**Two-step sign-in (migration 0014, built):** three global tables keyed to
 the person, not the institution, because an authenticator app belongs to the
 person whichever institutions they work in. `user_mfa_factors` (one per user:
 TOTP secret, AES-256-GCM encrypted or plain in development, `confirmed_at`, `last_used_step` for replay
@@ -477,6 +492,19 @@ after authorization, with short expiry and exact object/version scope.
   `institutions.configuration.retention.recording_days` (no column). The
   clock starts at `results.released_at`; unreleased submissions keep their
   recordings.
+
+- Built: `calibration_items` and `blind_marks` (migration
+  `0012_blind_calibration`). A calibration item puts one submission
+  (unique) into its assessment's blind calibration set, with `how`
+  (`random` or `picked`) and `added_by`. A blind mark is one faculty
+  member's mark on one criterion of an item, with the `evaluation_run_id`
+  whose AI recommendation it is compared with; the latest row per item,
+  criterion and reviewer counts. Composite tenant keys to `assignments`,
+  `submissions`, `calibration_items`, `evaluation_runs` and
+  `rubric_criteria` (listed in `TENANT_REFERENCES`). Both tables are
+  evidence of how the AI was measured: `alita_append_only` trigger,
+  `tenant_isolation` policy, `SELECT, INSERT` for `alita_app`. Nothing that
+  builds decisions, results or student views reads them.
 
 ## Unresolved database decisions
 

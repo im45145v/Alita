@@ -20,7 +20,7 @@ MIGRATION = VERSIONS / "0010_row_level_security.py"
 # Later migrations that add tables declare their own TENANT_TABLES and/or
 # GRANTS, frozen at their revision (found by name, so renumbering is safe).
 LATER_MIGRATIONS = sorted(p for p in VERSIONS.glob("*.py") if p.name > MIGRATION.name)
-MFA_MIGRATION = VERSIONS / "0012_admin_mfa.py"
+MFA_MIGRATION = VERSIONS / "0014_admin_mfa.py"
 
 
 def _load(path: Path) -> Any:
@@ -67,6 +67,9 @@ def test_migration_covers_the_tables_and_keeps_evidence_append_only() -> None:
         assert "institution_id" not in Base.metadata.tables[table].c
     # Recording deletions are evidence: append-only, like the turns.
     assert grants["recording_deletions"] == "SELECT, INSERT"
+    # The blind calibration set and blind marks are evidence too.
+    assert grants["calibration_items"] == "SELECT, INSERT"
+    assert grants["blind_marks"] == "SELECT, INSERT"
     for table in (
         "audit_logs",
         "criterion_recommendations",
@@ -96,7 +99,7 @@ def test_two_step_tables_are_keyed_to_the_person() -> None:
     assert owned == set(rls.USER_RLS_TABLES)
     for table in rls.USER_RLS_TABLES:
         assert "institution_id" not in Base.metadata.tables[table].c
-    assert migration.down_revision == "0011_recording_retention"
+    assert migration.down_revision == "0013_viva_accommodations"
 
 
 def test_worker_scope_applies_whether_or_not_rls_is_enabled(

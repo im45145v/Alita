@@ -109,6 +109,32 @@ descriptors, else on five equal ranges, named in `kappa_buckets`. An
 assessment outside the caller's scope is a 404. Empty scopes return
 `decisions: 0` and nulls.
 
+### Built: blind calibration
+
+| Method and path                             | Permission          | Purpose                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/assignments/{id}/calibration`  | `assignment.manage` | Course faculty only (else 404). The calibration set: items labelled "Item 1", "Item 2" with how each was chosen and how many faculty marked it blind, and how many submissions with AI marks are not yet in it. No student names.                                                                                                            |
+| `POST /api/v1/assignments/{id}/calibration` | `assignment.manage` | Body `{sample_size}` (1 to 50, a random sample of submissions that have AI marks) or `{submission_ids}`. Items are append-only. Audited as `calibration.items_added`.                                                                                                                                                                        |
+| `GET /api/v1/calibration`                   | `submission.review` | Calibration items in the courses the caller teaches, with whether the caller has marked each and can still mark it blind.                                                                                                                                                                                                                    |
+| `GET /api/v1/calibration/{item_id}`         | `submission.review` | Course faculty only. The rubric, the submission text and student note, the viva transcript, and the caller's own blind marks. Never the AI's marks, levels, rationale, evidence or integrity signals, decisions, other faculty marks or the name.                                                                                            |
+| `POST /api/v1/calibration/{item_id}/marks`  | `submission.review` | Body `{marks: [{criterion_id, marks}]}`. Appends blind marks (latest per criterion counts). 409 if the caller has recorded decisions on the submission or opened its review page while it was in the set (`GET /api/v1/submissions/{id}` as course faculty records `calibration.ai_marks_seen` once). Audited as `calibration.blind_marked`. |
+| `GET /api/v1/analytics/agreement/blind.csv` | `analytics.course`  | Same filters as the report. One row per counted blind mark, `blind_marks` and `differs_from_ai` in place of `final_marks` and `overridden`. 403 while the caller can still mark a calibration item in scope blind and has not marked it. Audited as `analytics.blind_agreement_exported`.                                                    |
+
+`GET /api/v1/analytics/agreement` also returns `blind`: `calibration_items`,
+`marked_items`, `overall`, `per_criterion` and `per_engine` computed with the
+same functions against blind marks (the latest per item, criterion and faculty
+member, compared with the AI marks of the run current when it was given), and
+`unblind_same_submissions`, the usual figures restricted to the
+(submission, criterion) pairs that have blind marks. While the caller can
+still mark a calibration item in scope blind and has not marked it, `blind` is
+only `{withheld: true, reason, calibration_items, to_mark}`. Once the figures
+or the blind CSV are shown to someone who can mark those items, each is
+recorded as `calibration.ai_marks_seen`, so their blind marks become final.
+The review queue and the assessment roster send `ai_total: null` for
+calibration submissions the caller could still mark blind.
+
+Adding a submission another request added at the same moment returns 409.
+
 ### Built: institution sign-in (OpenID Connect)
 
 | Method and path                          | Permission | Purpose                                                                                                                                                                                                             |
@@ -222,6 +248,30 @@ In the faculty viva review panel such an answer shows the deletion date and
 its transcript instead of a player. Its viva flags stay in
 `interview.review_flags` (with `offset_s` unchanged), but there is no clip to
 seek, so the panel opens the answer without a time.
+
+### Viva accommodations (built)
+
+All three need `accommodations.manage` (faculty and institution admins).
+Faculty may use them only for courses they teach; admins for any course in
+their institution. Another institution's course, a course the faculty does
+not teach, or a person who is not a student in the course gives 404.
+Setting or removing your own accommodation (staff also enrolled as a student
+in the course) gives 403; the list marks that row `is_self: true`.
+
+| Endpoint                                                 | Notes                                                                                                                                                       |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/courses/{course_id}/accommodations`         | Every enrolled student with their accommodation (or null), including the staff note.                                                                        |
+| `PUT /api/v1/courses/{course_id}/accommodations/{id}`    | Body `{time_multiplier, typed_allowed, note}`; `time_multiplier` is 1, 1.25, 1.5 or 2; note up to 500 characters. Audited as `accommodation.set` (no note). |
+| `DELETE /api/v1/courses/{course_id}/accommodations/{id}` | Audited as `accommodation.removed`.                                                                                                                         |
+
+The student's own submission and interview carry `accommodation`
+(`time_multiplier`, `typed_allowed`, `max_answer_seconds`, `active`), never
+the note. Staff views of a submission also carry the note. The upload
+endpoint applies the extended cap (the 10 minute long-gap threshold is not
+stretched); a typed answer allowed by an accommodation records
+`answer_delay_s` and can raise `long_delay_before_answer`; each answer records
+`meta.media.accommodation`, and the evaluation's `integrity.notes` says when
+an accommodation applied (it is not a flag and does not change the risk).
 
 ## Errors
 

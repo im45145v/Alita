@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from alita import retention, services, viva_review
+from alita import accommodations, retention, services, viva_review
 from alita.models import (
     Assignment,
     Document,
@@ -176,12 +176,22 @@ def _open_question(i: Interview, rows: list[InterviewTurn]) -> dict[str, Any] | 
     }
 
 
+def _agreed_notice(stored: object) -> dict[str, Any] | None:
+    if not isinstance(stored, dict):
+        return None
+    return {k: stored.get(k) for k in ("id", "recording_days", "how_long")}
+
+
 def _interview_media(media: dict[str, Any], staff: bool) -> dict[str, Any]:
     checks = media.get("device_checks") or []
     processing = media.get("processing") or None
     outcome = media.get("answer_outcome") or None
     out: dict[str, Any] = {
         "consented_at": media.get("consented_at"),
+        # The recording notice shown when the student consented (how long
+        # recordings are kept), as stored then; None for consent given
+        # before notices were recorded.
+        "agreed_notice": _agreed_notice(media.get("agreed_notice")),
         "device_checked": bool(checks),
         # Queue mode: an uploaded answer waiting for the background worker,
         # and what became of the last one (accepted, record again, type it).
@@ -225,6 +235,11 @@ def interview(db: Session, i: Interview, include_analysis: bool) -> dict[str, An
         "plan": i.plan if include_analysis else None,
         "media": _interview_media(i.media or {}, include_analysis),
         "open_question": _open_question(i, rows),
+        # Extra time and typed answers set by course staff, looked up on the
+        # server. Never includes the staff note.
+        "accommodation": accommodations.student_view(
+            accommodations.for_interview(db, i)
+        ),
         "turns": turns_for(rows, include_analysis, deleted),
         # Staff only: answer-level integrity signals to jump between.
         "review_flags": viva_review.flags_by_interview(
@@ -242,6 +257,9 @@ def interview(db: Session, i: Interview, include_analysis: bool) -> dict[str, An
             if institution
             else None,
         },
+        # What to show at the consent step now, from this institution's
+        # policy: what is recorded, who can watch it, how long it is kept.
+        "recording_notice": retention.consent_notice(institution),
     }
 
 

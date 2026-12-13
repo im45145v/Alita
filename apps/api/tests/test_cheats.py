@@ -84,7 +84,14 @@ def _viva(login: Any, **extra: Any) -> dict[str, Any]:
 def _consent(student: TestClient, iid: str) -> None:
     ok = student.post(
         f"/api/v1/interviews/{iid}/device-check",
-        json={"camera": True, "microphone": True, "consent": True},
+        json={
+            "camera": True,
+            "microphone": True,
+            "consent": True,
+            "notice_id": student.get(f"/api/v1/interviews/{iid}").json()[
+                "recording_notice"
+            ]["id"],
+        },
     )
     assert ok.status_code == 200
 
@@ -314,7 +321,12 @@ def test_c4_recordings_and_viva_endpoints_are_owner_and_course_only(
         assert (
             c.post(
                 f"/api/v1/interviews/{iid}/device-check",
-                json={"camera": True, "microphone": True, "consent": True},
+                json={
+                    "camera": True,
+                    "microphone": True,
+                    "consent": True,
+                    "notice_id": "keep",
+                },
             ).status_code
             == 404
         ), who
@@ -334,7 +346,7 @@ def test_c4_viva_upload_requires_csrf_header(login, engine) -> None:  # type: ig
     student.headers.pop("x-alita-csrf")
     res = student.post(
         f"/api/v1/interviews/{ctx['i']['id']}/device-check",
-        json={"camera": True, "microphone": True, "consent": True},
+        json={"camera": True, "microphone": True, "consent": True, "notice_id": "keep"},
     )
     assert res.status_code == 403
     student.headers.update(CSRF)

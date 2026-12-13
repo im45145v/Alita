@@ -152,6 +152,37 @@ before the fixes.
 - **Tests:** `test_c6_video_only_assessment_refuses_typed_answers`,
   `test_c6_default_still_allows_typed_but_flags_it`.
 - **Open decision:** which default to use for high-stakes courses.
+- **Accommodations:** course faculty or an institution admin can allow one
+  student to type answers (`viva_accommodations.typed_allowed`). The server
+  looks this up for the interview's own student and course; the browser
+  cannot claim it. Those answers carry `media.accommodation` instead of the
+  `typed_fallback` signal, are allowed on a video-only assessment, and show
+  as "accommodation applied" to faculty. The residual risk of T7 then rests
+  on the staff decision, which is audited (`accommodation.set`).
+- **Tests:** `tests/test_accommodations.py`.
+
+### Accommodated extra time (T3, T1)
+
+A per-student time multiplier (1.25x, 1.5x or 2x) raises the answer cap
+from `MAX_ANSWER_SECONDS` for that student only, looked up on the server at
+upload time. The question-window check (a recording can't be longer than the
+time since the question was shown) is unchanged, so extra time does not help
+a pre-recorded clip. Extra time lengthens the answer, not the gap before
+it, so the `long_delay_before_answer` threshold stays at 10 minutes for
+every student. Each answer records the cap that applied.
+
+Typed answers allowed by an accommodation raise no `typed_fallback` signal,
+so they still get the long-gap signal a recorded answer gets: the gap is the
+time since the question was shown less the student's whole answer time (for
+example 6 minutes at 2x), against the same 10 minute threshold.
+
+Staff who are also enrolled as a student in a course they manage cannot set
+or remove their own accommodation (403); another member of staff or an
+institution admin has to.
+Tests: `test_extended_answer_cap_is_enforced_on_the_server`,
+`test_extra_time_does_not_stretch_the_long_gap_signal`,
+`test_typed_answers_by_accommodation_keep_the_long_gap_signal`,
+`test_staff_enrolled_as_a_student_cannot_set_their_own`.
 
 ### T8 Still photo or looped image
 

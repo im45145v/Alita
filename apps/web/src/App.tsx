@@ -9,6 +9,7 @@ import AdminOverview from "./pages/AdminOverview";
 import AdminRoster from "./pages/AdminRoster";
 import AiAgreement from "./pages/AiAgreement";
 import AssignmentNew from "./pages/AssignmentNew";
+import BlindMarking, { BlindMarkingList } from "./pages/BlindMarking";
 import FacultyAssignment from "./pages/FacultyAssignment";
 import FacultyHome from "./pages/FacultyHome";
 import Login from "./pages/Login";
@@ -38,6 +39,7 @@ function navFor(me: Me): NavItem[] {
   if (me.permissions.includes("assignment.manage")) {
     items.push({ label: "Assessments", path: "/", icon: "▦" });
     items.push({ label: "Review queue", path: "/review", icon: "☰" });
+    items.push({ label: "Blind marking", path: "/calibration", icon: "◐" });
     items.push({
       label: "New assessment",
       path: "/assignments/new",
@@ -96,6 +98,10 @@ function Page({
   if (route === "/assignments/new" && isFaculty) return <AssignmentNew />;
   if (path === "/review" && isFaculty)
     return <ReviewQueue assignmentId={query.get("assignment")} />;
+  const canReview = me.permissions.includes("submission.review");
+  if (path === "/calibration" && canReview) return <BlindMarkingList />;
+  if ((params = match("/calibration/:id", route)) && canReview)
+    return <BlindMarking key={route} id={params.id} />;
   if (route === "/admin/audit" && isAdmin) return <AdminAudit />;
   if (path === "/agreement" && me.permissions.includes("analytics.course"))
     return <AiAgreement />;
@@ -112,7 +118,11 @@ function Page({
     return <AdminRoster />;
   if ((params = match("/assignments/:id", route)))
     return isFaculty || isAdmin ? (
-      <FacultyAssignment id={params.id} canManage={isFaculty} />
+      <FacultyAssignment
+        id={params.id}
+        canManage={isFaculty}
+        canAccommodate={me.permissions.includes("accommodations.manage")}
+      />
     ) : (
       <StudentAssignment id={params.id} />
     );

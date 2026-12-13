@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
+import AccommodationNotice from "../components/AccommodationNotice";
 import {
   Badge,
   Card,
@@ -152,13 +153,23 @@ export default function StudentAssignment({ id }: { id: string }) {
             </Card>
           )}
 
-          {sub?.interview && studentRecordingNote(sub) && (
-            <Card title="Your viva recordings">
-              <p data-testid="recording-retention-note">
-                {studentRecordingNote(sub)}
-              </p>
-            </Card>
-          )}
+          {sub?.interview &&
+            (studentRecordingNote(sub) ||
+              sub.interview.media?.agreed_notice) && (
+              <Card title="Your viva recordings">
+                {studentRecordingNote(sub) && (
+                  <p data-testid="recording-retention-note">
+                    {studentRecordingNote(sub)}
+                  </p>
+                )}
+                {sub.interview.media?.agreed_notice && (
+                  <p className="muted" data-testid="agreed-notice">
+                    When you consented, you were told:{" "}
+                    {sub.interview.media.agreed_notice.how_long}
+                  </p>
+                )}
+              </Card>
+            )}
 
           {s &&
             (s.status === "viva_pending" ||
@@ -173,6 +184,7 @@ export default function StudentAssignment({ id }: { id: string }) {
                   Thin answers trigger follow-up questions. Your faculty watches
                   the recording alongside the transcript.
                 </p>
+                <AccommodationNotice accommodation={sub?.accommodation} />
                 <button
                   className="btn btn-primary"
                   onClick={() => navigate(`/viva/${s.id}`)}

@@ -21,8 +21,8 @@ is the row's owner. A challenge is first found by its token hash
 four data privileges on these three tables and nothing else; the owner role
 bypasses the policies (ENABLE, not FORCE, as in 0010).
 
-Revision ID: 0012_admin_mfa
-Revises: 0011_recording_retention
+Revision ID: 0014_admin_mfa
+Revises: 0013_viva_accommodations
 Create Date: 2026-12-13 16:00:00
 """
 
@@ -31,8 +31,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0012_admin_mfa"
-down_revision: str | None = "0011_recording_retention"
+revision: str = "0014_admin_mfa"
+down_revision: str | None = "0013_viva_accommodations"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

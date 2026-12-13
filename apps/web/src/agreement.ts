@@ -39,6 +39,7 @@ export interface AgreementReport {
   overall: AgreementMetrics;
   per_criterion: CriterionAgreement[];
   per_engine: EngineAgreement[];
+  blind?: BlindAgreement | BlindWithheld;
 }
 
 /** A lean smaller than this share of the maximum is treated as no lean. */
@@ -121,4 +122,91 @@ export function agreementQuery(filters: {
   }
   const qs = params.toString();
   return qs ? `?${qs}` : "";
+}
+
+/** Agreement between the AI and blind faculty marks on calibration items. */
+export interface BlindAgreement {
+  withheld?: false;
+  calibration_items: number;
+  marked_items: number;
+  overall: AgreementMetrics;
+  per_criterion: CriterionAgreement[];
+  per_engine: EngineAgreement[];
+  /** The usual (unblind) figures on the same calibration submissions. */
+  unblind_same_submissions: AgreementMetrics;
+}
+
+/** Blind figures held back because the viewer can still mark calibration
+ * items blind and has not marked them all yet. */
+export interface BlindWithheld {
+  withheld: true;
+  reason: string;
+  calibration_items: number;
+  to_mark: number;
+}
+
+export function blindWithheld(
+  b: BlindAgreement | BlindWithheld | undefined,
+): b is BlindWithheld {
+  return !!b && b.withheld === true;
+}
+
+export interface BlindGapRow {
+  key: string;
+  name: string;
+  unblind: AgreementMetrics | null;
+  blind: AgreementMetrics;
+}
+
+/** One row per criterion that has blind marks, beside its unblind figures. */
+export function blindGapRows(
+  unblind: CriterionAgreement[],
+  blind: CriterionAgreement[],
+): BlindGapRow[] {
+  const byKey = new Map(unblind.map((c) => [`${c.key}\n${c.name}`, c]));
+  return blind.map((b) => ({
+    key: b.key,
+    name: b.name,
+    unblind: byKey.get(`${b.key}\n${b.name}`) ?? null,
+    blind: b,
+  }));
+}
+
+/** Points by which within-10% agreement drops when faculty mark blind, or
+ * null when either side has nothing to compare. */
+export function blindGapPoints(
+  unblind: AgreementMetrics | null,
+  blind: AgreementMetrics,
+): number | null {
+  if (!unblind || unblind.within_10_rate === null) return null;
+  if (blind.within_10_rate === null) return null;
+  return Math.round((unblind.within_10_rate - blind.within_10_rate) * 100);
+}
+
+export function blindReading(report: AgreementReport): string | null {
+  const b = report.blind;
+  if (
+    !b ||
+    blindWithheld(b) ||
+    !b.overall.decisions ||
+    b.overall.within_10_rate === null
+  )
+    return null;
+  let text = `On blind marks the AI was within 10% of faculty on ${percent(
+    b.overall.within_10_rate,
+  )} of marks`;
+  const gap = blindGapPoints(report.overall, b.overall);
+  if (gap !== null) {
+    if (gap > 0)
+      text += `, ${gap} points lower than when faculty could see the AI's marks`;
+    else if (gap < 0)
+      text += `, ${-gap} points higher than when faculty could see the AI's marks`;
+    else text += ", the same as when faculty could see the AI's marks";
+  }
+  text += ".";
+  if (b.overall.decisions < EARLY_READ_DECISIONS)
+    text += ` This is based on ${b.overall.decisions} blind mark${
+      b.overall.decisions === 1 ? "" : "s"
+    }, so treat it as an early read.`;
+  return text;
 }

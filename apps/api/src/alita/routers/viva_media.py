@@ -11,13 +11,19 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 
-from alita import audit, retention, serializers, services, viva_answers
+from alita import accommodations, audit, retention, serializers, services, viva_answers
 from alita.config import settings
 from alita.deps import CurrentPrincipal, DbSession, Principal, not_found
 from alita.media import stt as stt_mod
 from alita.media import tts as tts_mod
 from alita.media.probe import ProbeError, probe
-from alita.models import Assignment, Interview, InterviewTurn, Submission
+from alita.models import (
+    Assignment,
+    Institution,
+    Interview,
+    InterviewTurn,
+    Submission,
+)
 from alita.permissions import Perm
 from alita.storage import get_store
 from alita.viva_checks import (
@@ -139,6 +145,15 @@ class DeviceCheck(BaseModel):
     microphone_label: str | None = Field(default=None, max_length=200)
     resolution: str | None = Field(default=None, max_length=40)
     user_agent: str | None = Field(default=None, max_length=300)
+    # The recording notice the student read (``recording_notice.id`` of the
+    # interview). Required: it must match the institution's notice now, so
+    # what is stored with the consent is what was shown.
+    notice_id: str = Field(min_length=1, max_length=40)
+
+
+NOTICE_CHANGED = (
+    "Your institution's recording notice has changed. Read it again before you consent."
+)
 
 
 @router.post("/interviews/{interview_id}/device-check")
@@ -159,8 +174,16 @@ def device_check(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "Consent to recording is required for the video viva",
         )
+    notice = retention.consent_notice(db.get(Institution, principal.institution_id))
+    if body.notice_id != notice["id"]:
+        raise HTTPException(status.HTTP_409_CONFLICT, NOTICE_CHANGED)
     services.record_device_check(
-        db, principal, interview, body.model_dump(), _rid(request)
+        db,
+        principal,
+        interview,
+        body.model_dump(),
+        _rid(request),
+        agreed_notice=retention.agreed_notice(notice),
     )
     db.commit()
     return serializers.interview(db, interview, include_analysis=False)
@@ -240,6 +263,10 @@ async def video_answer(
             question.sequence,
         ) from exc
     duration = probed.duration_s
+    # Extra time is looked up on the server for this student and course;
+    # nothing about it comes from the browser.
+    accommodation = accommodations.for_interview(db, interview)
+    cap = accommodations.answer_cap_seconds(accommodation)
     opened_at = aware(question.created_at)
     elapsed = (services.now() - opened_at).total_seconds()
     if duration is not None:
@@ -255,7 +282,7 @@ async def video_answer(
                 "Recording is shorter than one second; record your answer again.",
                 question.sequence,
             )
-        if duration > settings.max_answer_seconds + 5:
+        if duration > cap + 5:
             store.delete(key)
             raise _reject(
                 db,
@@ -264,7 +291,7 @@ async def video_answer(
                 request,
                 422,
                 "too_long",
-                f"Answers are limited to {settings.max_answer_seconds} seconds.",
+                f"Answers are limited to {cap} seconds.",
                 question.sequence,
             )
         if duration > elapsed + CLOCK_TOLERANCE_SECONDS:
@@ -297,6 +324,7 @@ async def video_answer(
         "client_duration_ms": duration_ms,
         "client_transcript": client_transcript,
         "client_stt": client_stt,
+        "accommodation": accommodations.applied(accommodation),
     }
 
     if settings.queue_jobs:

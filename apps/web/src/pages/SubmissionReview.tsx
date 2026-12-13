@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { staffSummary } from "../accommodations";
 import { api } from "../api";
 import {
   AiNotice,
@@ -16,6 +17,7 @@ import { bytes, formatDate, pct } from "../format";
 import { useApi } from "../hooks";
 import VivaReviewPanel from "../components/VivaReviewPanel";
 import { queuePath, savedQueueSort } from "../reviewSignals";
+import { agreedSummary } from "../retention";
 import type { Evidence, ReviewQueue, SubmissionDetail } from "../types";
 
 type Final = { marks: number; reason: string };
@@ -287,6 +289,24 @@ export default function SubmissionReview({
                 <li className="flag flag-low">No integrity signals raised.</li>
               )}
             </ul>
+            {(run.integrity.notes ?? []).length > 0 && (
+              <ul data-testid="integrity-notes">
+                {(run.integrity.notes ?? []).map((n) => (
+                  <li key={n.code} className="flag flag-note">
+                    {n.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {data.accommodation?.active && (
+              <small data-testid="accommodation-summary">
+                Accommodation for this student now:{" "}
+                {staffSummary(data.accommodation)}.
+                {data.accommodation.note
+                  ? ` Staff note: ${data.accommodation.note}`
+                  : ""}
+              </small>
+            )}
             <small className="muted">{run.integrity.disclaimer}</small>
           </div>
         </div>
@@ -578,6 +598,10 @@ export default function SubmissionReview({
                         : ""}{" "}
                       · consent recorded{" "}
                       {formatDate(data.interview.media.consented_at ?? "")}
+                      {data.interview.media.agreed_notice &&
+                        ` · agreed to: recordings ${agreedSummary(
+                          data.interview.media.agreed_notice,
+                        )}`}
                     </small>
                   )}
                   <VivaReviewPanel

@@ -1,7 +1,11 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import VideoViva, { CheckCode, PROCESSING_POLL_MS } from "./VideoViva";
+import VideoViva, {
+  CheckCode,
+  PROCESSING_POLL_MS,
+  RecordingNoticeText,
+} from "./VideoViva";
 
 const interview = {
   id: "i1",
@@ -90,6 +94,40 @@ describe("VideoViva", () => {
     expect(container.textContent).toContain("Type this answer instead");
   });
 
+  it("shows the server's recording notice at the consent step", async () => {
+    const notice = {
+      id: "days:365",
+      recording_days: 365,
+      what: "Your answers are recorded on video and transcribed to text.",
+      who: "Only you and the faculty who teach this course can watch your recordings.",
+      how_long:
+        "Your recordings are deleted 365 days after your result is released.",
+    };
+    vi.mocked(globalThis.fetch).mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/media/capabilities")) return respond(caps);
+      if (url.endsWith("/interview"))
+        return respond({ ...interview, recording_notice: notice });
+      return respond({ assignment: { id: "a1", title: "Capstone" } });
+    });
+    await act(async () => root.render(<VideoViva submissionId="s1" />));
+    const shown = container.querySelector('[data-testid="recording-notice"]');
+    expect(shown?.textContent).toContain("deleted 365 days after your result");
+    expect(shown?.textContent).toContain("faculty who teach this course");
+    const box = container.querySelector<HTMLInputElement>(".consent input");
+    expect(box?.disabled).toBe(false);
+  });
+
+  it("does not offer consent before the notice has loaded", async () => {
+    await act(async () => root.render(<VideoViva submissionId="s1" />));
+    const box = container.querySelector<HTMLInputElement>(".consent input");
+    expect(box?.disabled).toBe(true);
+    await act(async () =>
+      root.render(<RecordingNoticeText notice={undefined} />),
+    );
+    expect(container.textContent).toContain("Loading the recording notice");
+  });
+
   it("shows the spoken check code for the open question", async () => {
     await act(async () => root.render(<CheckCode code="472" />));
     expect(container.textContent).toContain("saying your check code");
@@ -112,6 +150,44 @@ describe("VideoViva", () => {
     await act(async () => enable?.click());
     expect(container.textContent).toContain("requires recorded video answers");
     expect(container.textContent).not.toContain("Type this answer instead");
+  });
+
+  it("shows the student's accommodations and lets them type without a reason", async () => {
+    const accommodated = {
+      ...interview,
+      accommodation: {
+        time_multiplier: 1.5,
+        typed_allowed: true,
+        max_answer_seconds: 270,
+        active: true,
+      },
+    };
+    const bodies: unknown[] = [];
+    vi.mocked(globalThis.fetch).mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.endsWith("/media/capabilities")) return respond(caps);
+      if (url.endsWith("/interview")) return respond(accommodated);
+      if (url.endsWith("/answers")) {
+        bodies.push(JSON.parse(String(init?.body)));
+        return respond(accommodated);
+      }
+      return respond({
+        assignment: { id: "a1", title: "Capstone", viva_mode: "video_only" },
+      });
+    });
+    await act(async () => root.render(<VideoViva submissionId="s1" />));
+    const notice = container.querySelector(
+      "[data-testid='accommodation-notice']",
+    );
+    expect(notice?.textContent).toContain("1.5x time on each answer");
+    expect(notice?.textContent).toContain("up to 4:30");
+    expect(container.textContent).not.toContain(
+      "requires recorded video answers",
+    );
+    expect(
+      container.querySelector("[data-testid='typed-accommodation-note']"),
+    ).not.toBeNull();
+    expect(container.querySelector("select")).toBeNull();
   });
 
   it("waits for a queued answer and then shows what the worker decided", async () => {

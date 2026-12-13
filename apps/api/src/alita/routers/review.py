@@ -10,7 +10,8 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 
-from alita import serializers, services, viva_review
+from alita import calibration, serializers, services, viva_review
+from alita.accommodations import typed_by_accommodation
 from alita.deps import DbSession, Principal, require
 from alita.models import (
     Assignment,
@@ -71,7 +72,7 @@ def turn_codes(turn: InterviewTurn) -> set[str]:
         codes.add("thin_viva_answers")
     if "ungrounded" in codes:
         codes.add("viva_ungrounded")
-    if media.get("mode") == "typed":
+    if media.get("mode") == "typed" and not typed_by_accommodation(media):
         codes.add("typed_fallback")
     return codes
 
@@ -173,6 +174,9 @@ def review_queue(
             if info["run"] is not None and info["run"].interview_id
         },
     )
+    # AI totals stay off calibration submissions the viewer could still mark
+    # blind; opening the review page is what records that they saw them.
+    still_blind = calibration.blind_markable(db, principal, list(assignments))
     needs_look, ready, waiting = [], [], []
     for sub in subs:
         a = assignments[sub.assignment_id]
@@ -186,7 +190,9 @@ def review_queue(
             "assignment": {"id": str(a.id), "title": a.title},
             "status": sub.status,
             "updated_at": serializers.iso(sub.updated_at),
-            "ai_total": run.total_recommended if run else None,
+            "ai_total": run.total_recommended
+            if run and sub.id not in still_blind
+            else None,
             "max_total": run.max_total if run else None,
             "with_viva": bool(run and run.interview_id),
             "risk": (run.integrity or {}).get("risk") if run else None,
