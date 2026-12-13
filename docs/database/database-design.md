@@ -438,8 +438,9 @@ after authorization, with short expiry and exact object/version scope.
 - Use foreign keys and transactions for rubric version references, assignment
   finalization, audit writes, and grade approval. Use an outbox if audit/event
   delivery crosses a process boundary.
-- Retention, erasure, legal hold, transcript/audio policy, and backup
-  expiration must be approved per jurisdiction and institutional policy.
+- Retention, erasure, legal hold, transcript policy, and backup expiration
+  must be approved per jurisdiction and institutional policy. Recording
+  (video) retention is built per institution, see below.
 - Built: `background_jobs` (migration `0009_background_jobs`) is the
   PostgreSQL job queue for slow viva processing. It is tenant-scoped
   (`institution_id`), indexed on `(status, run_after)` for claiming with
@@ -449,6 +450,20 @@ after authorization, with short expiry and exact object/version scope.
   not purged yet. Under row-level security (migration 0010) the worker
   claims through `alita_claim_job()` and finds abandoned jobs through
   `alita_stale_jobs()`.
+- Built: `recording_deletions` (migration `0011_recording_retention`)
+  records each viva recording file deleted under an institution's retention
+  policy (`python -m alita.retention purge`): `institution_id`,
+  `interview_id` (composite tenant key to `interviews`, listed in
+  `TENANT_REFERENCES`), `turn_sequence`, `reason` (`retention_policy`),
+  `policy_days`, `file_found` (false when the file was already gone) and
+  `deleted_at`, unique on `(interview_id, turn_sequence)` so a re-run never
+  records an answer twice. `interview_turns` stays append-only and keeps its
+  storage key; this table is how the API knows the file is gone. It is
+  evidence itself: `alita_append_only` trigger, `tenant_isolation` policy,
+  `SELECT, INSERT` for `alita_app`. The policy lives in
+  `institutions.configuration.retention.recording_days` (no column). The
+  clock starts at `results.released_at`; unreleased submissions keep their
+  recordings.
 
 ## Unresolved database decisions
 

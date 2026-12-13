@@ -6,14 +6,16 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from alita import services, viva_review
+from alita import retention, services, viva_review
 from alita.models import (
     Assignment,
     Document,
     EvaluationRun,
+    Institution,
     Interview,
     InterviewTurn,
     OrgUnit,
+    RecordingDeletion,
     Result,
     RubricCriterion,
     RubricVersion,
@@ -110,7 +112,9 @@ def document(d: Document, include_text: bool = False) -> dict[str, Any]:
     return data
 
 
-def _public_media(interview_id: Any, t: InterviewTurn) -> dict[str, Any] | None:
+def _public_media(
+    interview_id: Any, t: InterviewTurn, deleted: RecordingDeletion | None = None
+) -> dict[str, Any] | None:
     media = (t.meta or {}).get("media")
     if t.speaker != "student" or not isinstance(media, dict):
         return None
@@ -122,23 +126,31 @@ def _public_media(interview_id: Any, t: InterviewTurn) -> dict[str, Any] | None:
         "fallback_reason": media.get("fallback_reason"),
     }
     if media.get("storage_key"):
-        out["recording_url"] = (
-            f"/api/v1/interviews/{interview_id}/turns/{t.sequence}/recording"
-        )
+        if deleted is not None:
+            # The file is gone (retention policy); the transcript stays.
+            out["recording_deleted_at"] = iso(deleted.deleted_at)
+            out["recording_deleted_reason"] = deleted.reason
+        else:
+            out["recording_url"] = (
+                f"/api/v1/interviews/{interview_id}/turns/{t.sequence}/recording"
+            )
     return out
 
 
 def turns_for(
-    rows: list[InterviewTurn], include_analysis: bool
+    rows: list[InterviewTurn],
+    include_analysis: bool,
+    deleted: dict[int, RecordingDeletion] | None = None,
 ) -> list[dict[str, Any]]:
     out = []
+    deleted = deleted or {}
     for t in rows:
         item: dict[str, Any] = {
             "sequence": t.sequence,
             "speaker": t.speaker,
             "content": t.content,
             "created_at": iso(t.created_at),
-            "media": _public_media(t.interview_id, t),
+            "media": _public_media(t.interview_id, t, deleted.get(t.sequence)),
         }
         if include_analysis:
             meta = dict(t.meta or {})
@@ -197,6 +209,8 @@ def _interview_media(media: dict[str, Any], staff: bool) -> dict[str, Any]:
 
 def interview(db: Session, i: Interview, include_analysis: bool) -> dict[str, Any]:
     rows = services.interview_turns(db, i.id)
+    deleted = retention.deletions(db, i)
+    institution = db.get(Institution, i.institution_id)
     asked = sum(
         1 for t in rows if t.speaker == "examiner" and not (t.meta or {}).get("closing")
     )
@@ -211,13 +225,23 @@ def interview(db: Session, i: Interview, include_analysis: bool) -> dict[str, An
         "plan": i.plan if include_analysis else None,
         "media": _interview_media(i.media or {}, include_analysis),
         "open_question": _open_question(i, rows),
-        "turns": turns_for(rows, include_analysis),
+        "turns": turns_for(rows, include_analysis, deleted),
         # Staff only: answer-level integrity signals to jump between.
         "review_flags": viva_review.flags_by_interview(
             db, i.institution_id, {i.id: rows}
         )[i.id]
         if include_analysis
         else None,
+        "recordings": {
+            "deleted_count": len(deleted),
+            "deleted_at": iso(max(d.deleted_at for d in deleted.values()))
+            if deleted
+            else None,
+            # Days kept after the result is released; None means kept.
+            "retention_days": retention.recording_days(institution)
+            if institution
+            else None,
+        },
     }
 
 

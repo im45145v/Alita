@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 
-from alita import audit, serializers, services, viva_answers
+from alita import audit, retention, serializers, services, viva_answers
 from alita.config import settings
 from alita.deps import CurrentPrincipal, DbSession, Principal, not_found
 from alita.media import stt as stt_mod
@@ -364,6 +364,11 @@ def recording(
     key = media.get("storage_key")
     if turn.speaker != "student" or not key:
         raise not_found()
+    if sequence in retention.deletions(db, interview):
+        raise HTTPException(
+            status.HTTP_410_GONE,
+            "This recording was deleted under the institution's retention policy.",
+        )
     path = get_store().path(str(key))
     if not path.exists():
         raise not_found()

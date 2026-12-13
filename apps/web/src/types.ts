@@ -148,6 +148,9 @@ export interface TurnMediaPublic {
   stt_model: string | null;
   fallback_reason: string | null;
   recording_url?: string;
+  /** Set when the file was deleted under the retention policy. */
+  recording_deleted_at?: string;
+  recording_deleted_reason?: string;
 }
 
 export interface RecordingSignals {
@@ -282,6 +285,12 @@ export interface Interview {
     opened_at: string;
   } | null;
   turns: Turn[];
+  recordings?: {
+    deleted_count: number;
+    deleted_at: string | null;
+    /** Days kept after the result is released; null means kept. */
+    retention_days: number | null;
+  };
   /** Staff only: answer-level viva signals, computed on the server. */
   review_flags?: VivaFlag[] | null;
 }

@@ -1895,3 +1895,18 @@ textarea:disabled {
 .aol-goal {
   font-size: 12.5px;
 }
+.retention-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 12px 0 0;
+}
+.retention-facts dt {
+  color: var(--muted);
+}
+.retention-facts dd {
+  margin: 0;
+}
+.clip-note-deleted {
+  margin: 0 0 8px;
+}
