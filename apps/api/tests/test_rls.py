@@ -56,6 +56,9 @@ def test_migration_covers_the_tables_and_keeps_evidence_append_only() -> None:
     assert set(grants) == set(Base.metadata.tables)
     # Recording deletions are evidence: append-only, like the turns.
     assert grants["recording_deletions"] == "SELECT, INSERT"
+    # The blind calibration set and blind marks are evidence too.
+    assert grants["calibration_items"] == "SELECT, INSERT"
+    assert grants["blind_marks"] == "SELECT, INSERT"
     for table in (
         "audit_logs",
         "criterion_recommendations",

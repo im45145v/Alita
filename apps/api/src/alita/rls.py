@@ -71,6 +71,8 @@ TENANT_TABLES: tuple[str, ...] = (
     "audit_logs",
     "auth_sessions",
     "background_jobs",
+    "blind_marks",
+    "calibration_items",
     "criterion_learning_goals",
     "criterion_recommendations",
     "document_chunks",

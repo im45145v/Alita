@@ -6,6 +6,12 @@ agreement overall, per criterion and per engine. PRODUCT.md says the LLM
 scoring path ships only once its agreement with faculty beats the heuristic
 baseline; this is the measurement.
 
+Faculty see the AI's marks when they decide, which pulls their marks towards
+the AI, so the same statistics are also computed against blind marks
+(``blind_marks``: faculty marks on a calibration set given without the AI's
+marks in view; see ``alita.routers.calibration``). ``load_blind_rows`` turns
+them into the same rows, the blind mark taking the place of the final mark.
+
 Only the latest decision per submission and criterion counts (decisions are
 append-only, and a later one replaces an earlier one), the same rule the
 release step uses.
@@ -45,6 +51,9 @@ from alita.ai import heuristic
 from alita.ai.templates import BANDS
 from alita.models import (
     Assignment,
+    BlindMark,
+    CalibrationItem,
+    CriterionRecommendation,
     EvaluationRun,
     Membership,
     OrgUnit,
@@ -208,6 +217,23 @@ def report(rows: list[DecisionRow]) -> dict[str, Any]:
     }
 
 
+def _reviewer_roles(db: Session, institution_id: uuid.UUID) -> dict[uuid.UUID, str]:
+    roles: dict[uuid.UUID, str] = {}
+    for user_id, role_code in db.execute(
+        select(Membership.user_id, Membership.role_code).where(
+            Membership.institution_id == institution_id
+        )
+    ):
+        # A faculty membership wins if someone holds several roles.
+        if roles.get(user_id) != "faculty":
+            roles[user_id] = role_code
+    return roles
+
+
+def _role_label(role: str | None) -> str:
+    return ROLE_LABELS.get(role, role) if role else "Unknown"
+
+
 def load_rows(
     db: Session,
     institution_id: uuid.UUID,
@@ -245,15 +271,7 @@ def load_rows(
         if not ids:
             return []
         stmt = stmt.where(Assignment.id.in_(ids))
-    roles: dict[uuid.UUID, str] = {}
-    for user_id, role_code in db.execute(
-        select(Membership.user_id, Membership.role_code).where(
-            Membership.institution_id == institution_id
-        )
-    ):
-        # A faculty membership wins if someone holds several roles.
-        if roles.get(user_id) != "faculty":
-            roles[user_id] = role_code
+    roles = _reviewer_roles(db, institution_id)
     latest: dict[tuple[uuid.UUID, uuid.UUID], DecisionRow] = {}
     for decision, sub, assignment, criterion, run in db.execute(stmt).all():
         reviewer = roles.get(decision.reviewer_id)
@@ -267,14 +285,105 @@ def load_rows(
             has_bands=set(BANDS) <= set(criterion.descriptors or {}),
             provider=run.provider,
             model=run.model,
-            reviewer_role=ROLE_LABELS.get(reviewer, reviewer)
-            if reviewer
-            else "Unknown",
+            reviewer_role=_role_label(reviewer),
             ai_marks=float(decision.ai_marks),
             final_marks=float(decision.final_marks),
             created_at=decision.created_at,
         )
     return list(latest.values())
+
+
+def load_blind_rows(
+    db: Session,
+    institution_id: uuid.UUID,
+    assignment_ids: Iterable[uuid.UUID] | None,
+) -> list[DecisionRow]:
+    """Blind calibration marks as rows the same statistics can read.
+
+    One row per (calibration item, criterion, faculty member): that person's
+    latest blind mark, as ``final_marks``, next to the AI's recommended marks
+    for that criterion in the evaluation run the mark was compared with.
+    Several faculty marking the same item give several rows. Tenant-scoped
+    on every table; ``assignment_ids=None`` means the whole institution."""
+    stmt = (
+        select(
+            BlindMark,
+            CalibrationItem,
+            Assignment,
+            RubricCriterion,
+            EvaluationRun,
+            CriterionRecommendation,
+        )
+        .join(
+            CalibrationItem,
+            (CalibrationItem.id == BlindMark.calibration_item_id)
+            & (CalibrationItem.institution_id == institution_id),
+        )
+        .join(
+            Assignment,
+            (Assignment.id == CalibrationItem.assignment_id)
+            & (Assignment.institution_id == institution_id),
+        )
+        .join(
+            RubricCriterion,
+            (RubricCriterion.id == BlindMark.criterion_id)
+            & (RubricCriterion.institution_id == institution_id),
+        )
+        .join(
+            EvaluationRun,
+            (EvaluationRun.id == BlindMark.evaluation_run_id)
+            & (EvaluationRun.institution_id == institution_id),
+        )
+        .join(
+            CriterionRecommendation,
+            (CriterionRecommendation.evaluation_run_id == BlindMark.evaluation_run_id)
+            & (CriterionRecommendation.criterion_id == BlindMark.criterion_id)
+            & (CriterionRecommendation.institution_id == institution_id),
+        )
+        .where(BlindMark.institution_id == institution_id)
+        .order_by(BlindMark.created_at, BlindMark.id)
+    )
+    if assignment_ids is not None:
+        ids = list(assignment_ids)
+        if not ids:
+            return []
+        stmt = stmt.where(Assignment.id.in_(ids))
+    roles = _reviewer_roles(db, institution_id)
+    latest: dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID], DecisionRow] = {}
+    for mark, item, assignment, criterion, run, rec in db.execute(stmt).all():
+        latest[(item.id, criterion.id, mark.reviewer_id)] = DecisionRow(
+            submission_id=item.submission_id,
+            assignment_id=assignment.id,
+            assignment_title=assignment.title,
+            criterion_key=criterion.key,
+            criterion_name=criterion.name,
+            max_marks=float(criterion.max_marks),
+            has_bands=set(BANDS) <= set(criterion.descriptors or {}),
+            provider=run.provider,
+            model=run.model,
+            reviewer_role=_role_label(roles.get(mark.reviewer_id)),
+            ai_marks=float(rec.recommended_marks),
+            final_marks=float(mark.marks),
+            created_at=mark.created_at,
+        )
+    return list(latest.values())
+
+
+def calibration_submissions(
+    db: Session,
+    institution_id: uuid.UUID,
+    assignment_ids: Iterable[uuid.UUID] | None,
+) -> set[uuid.UUID]:
+    """Submissions in a calibration set, in scope."""
+    stmt = select(CalibrationItem.submission_id).where(
+        CalibrationItem.institution_id == institution_id
+    )
+    if assignment_ids is not None:
+        ids = list(assignment_ids)
+        if not ids:
+            return set()
+        stmt = stmt.where(CalibrationItem.assignment_id.in_(ids))
+    return set(db.scalars(stmt))
 
 
 def visible_assignments(
@@ -322,11 +431,26 @@ def _marks(value: float) -> str:
     return f"{value:g}"
 
 
-def to_csv(rows: list[DecisionRow]) -> str:
-    """One row per decision. No student names, ids or free-text reasons."""
+# The blind export: the same columns, the faculty mark being a blind mark.
+BLIND_CSV_COLUMNS = (
+    "assignment",
+    "criterion",
+    "engine_provider",
+    "engine_model",
+    "ai_marks",
+    "blind_marks",
+    "max_marks",
+    "reviewer_role",
+    "differs_from_ai",
+)
+
+
+def to_csv(rows: list[DecisionRow], columns: tuple[str, ...] = CSV_COLUMNS) -> str:
+    """One row per decision (or blind mark). No student names, ids or
+    free-text reasons."""
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(CSV_COLUMNS)
+    writer.writerow(columns)
     for r in sorted(
         rows, key=lambda r: (r.assignment_title, r.criterion_name, r.created_at)
     ):

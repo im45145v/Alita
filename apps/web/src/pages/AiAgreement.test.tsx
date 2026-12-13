@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   agreementQuery,
   agreementReading,
+  blindGapPoints,
+  blindReading,
   kappaLabel,
   type AgreementMetrics,
   type AgreementReport,
@@ -184,5 +186,110 @@ describe("AiAgreement page", () => {
     expect(text).toContain("No faculty decisions to compare yet");
     expect(container.querySelector(".stat-row")).toBeNull();
     expect(text).toContain("Download CSV");
+  });
+
+  it("shows blind figures beside the unblind ones, with the blind CSV", async () => {
+    const blind = {
+      calibration_items: 4,
+      marked_items: 3,
+      overall: metrics({ decisions: 6, within_10_rate: 0.5 }),
+      per_criterion: [
+        {
+          key: "analysis_evidence",
+          name: "Analysis",
+          ...metrics({ decisions: 3, within_10_rate: 0.33 }),
+        },
+      ],
+      per_engine: [
+        {
+          provider: "heuristic",
+          model: "alita-heuristic-v1",
+          label: "Offline heuristic (alita-heuristic-v1)",
+          ...metrics({ decisions: 6 }),
+        },
+      ],
+      unblind_same_submissions: metrics({ decisions: 5, within_10_rate: 0.8 }),
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      respond(report({ blind })),
+    );
+    await act(async () => root.render(<AiAgreement />));
+    const text = container.textContent ?? "";
+    expect(text).toContain("Blind calibration");
+    expect(text).toContain("3 of 4 calibration items marked blind.");
+    expect(text).toContain(
+      "On blind marks the AI was within 10% of faculty on 50% of marks, 28 points lower than when faculty could see the AI's marks.",
+    );
+    expect(text).toContain("Faculty saw the AI's marks (same submissions)");
+    expect(text).toContain("45 points lower");
+    const csv = Array.from(container.querySelectorAll("a")).find((a) =>
+      a.getAttribute("href")?.includes("agreement/blind.csv"),
+    );
+    expect(csv).toBeTruthy();
+  });
+
+  it("explains the blind path when there are no blind marks", async () => {
+    const blind = {
+      calibration_items: 0,
+      marked_items: 0,
+      overall: EMPTY,
+      per_criterion: [],
+      per_engine: [],
+      unblind_same_submissions: EMPTY,
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      respond(report({ blind })),
+    );
+    await act(async () => root.render(<AiAgreement />));
+    expect(container.textContent).toContain("No blind marks yet");
+    expect(container.innerHTML).not.toContain("blind.csv");
+  });
+
+  it("holds blind figures back until your own blind marks are in", async () => {
+    const blind = {
+      withheld: true as const,
+      reason: "Blind figures are shown once you have blind-marked every item.",
+      calibration_items: 3,
+      to_mark: 2,
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      respond(report({ blind })),
+    );
+    await act(async () => root.render(<AiAgreement />));
+    expect(container.textContent).toContain(
+      "Blind figures wait for your blind marks",
+    );
+    expect(container.textContent).toContain(
+      "2 of 3 calibration items still to mark",
+    );
+    expect(container.innerHTML).not.toContain("blind.csv");
+    expect(container.querySelector("[data-testid=blind-reading]")).toBeNull();
+  });
+});
+
+describe("blind helpers", () => {
+  it("measures the gap and reads it out", () => {
+    expect(
+      blindGapPoints(
+        metrics({ within_10_rate: 0.9 }),
+        metrics({ within_10_rate: 0.6 }),
+      ),
+    ).toBe(30);
+    expect(blindGapPoints(null, metrics())).toBeNull();
+    expect(blindGapPoints(metrics(), EMPTY)).toBeNull();
+    expect(blindReading(report())).toBeNull();
+    const higher = report({
+      blind: {
+        calibration_items: 2,
+        marked_items: 1,
+        overall: metrics({ decisions: 1, within_10_rate: 0.9 }),
+        per_criterion: [],
+        per_engine: [],
+        unblind_same_submissions: EMPTY,
+      },
+    });
+    expect(blindReading(higher)).toBe(
+      "On blind marks the AI was within 10% of faculty on 90% of marks, 12 points higher than when faculty could see the AI's marks. This is based on 1 blind mark, so treat it as an early read.",
+    );
   });
 });

@@ -1915,3 +1915,25 @@ textarea:disabled {
 .clip-note-deleted {
   margin: 0 0 8px;
 }
+
+.blind-descriptors {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 12px;
+  font-size: 13px;
+}
+
+.blind-descriptors div {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 8px;
+}
+
+.blind-descriptors dt {
+  font-weight: 600;
+}
+
+.blind-descriptors dd {
+  margin: 0;
+  color: var(--muted);
+}

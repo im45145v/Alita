@@ -5,7 +5,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, s
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from alita import audit, serializers, services
+from alita import audit, calibration, serializers, services
 from alita.ai.provider import get_engine as get_ai
 from alita.config import settings
 from alita.deps import CurrentPrincipal, DbSession, not_found
@@ -146,6 +146,16 @@ def get_submission(
                 .order_by(SubmissionVersion.version)
             )
         ]
+        # Course faculty now know the AI's marks: if this submission is in a
+        # blind calibration set, they can no longer mark it blind.
+        if (
+            viewer == "faculty"
+            and run is not None
+            and calibration.note_ai_marks_seen(
+                db, principal.institution_id, principal.user_id, submission.id, None
+            )
+        ):
+            db.commit()
     return data
 
 

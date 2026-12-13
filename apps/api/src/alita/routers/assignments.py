@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from alita import audit, serializers, services
+from alita import audit, calibration, serializers, services
 from alita.ai.templates import ASSIGNMENT_KINDS, TEMPLATES
 from alita.deps import CurrentPrincipal, DbSession, Principal, require
 from alita.models import Assignment, OrgUnit, Submission, UnitMembership, User
@@ -349,6 +349,9 @@ def assignment_submissions(
             select(Submission).where(Submission.assignment_id == assignment.id)
         )
     }
+    # AI totals stay off calibration submissions the viewer could still mark
+    # blind; opening the review page is what records that they saw them.
+    still_blind = calibration.blind_markable(db, principal, [assignment.id])
     rows = []
     for student in students:
         sub = subs.get(student.id)
@@ -363,7 +366,9 @@ def assignment_submissions(
         if sub:
             run = services.latest_run(db, sub.id)
             res = services.result_for(db, sub.id)
-            row["ai_total"] = run.total_recommended if run else None
+            row["ai_total"] = (
+                run.total_recommended if run and sub.id not in still_blind else None
+            )
             row["max_total"] = run.max_total if run else None
             row["risk"] = (run.integrity or {}).get("risk") if run else None
             row["with_viva"] = bool(run and run.interview_id)
