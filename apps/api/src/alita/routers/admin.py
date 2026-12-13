@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 
 from alita import (
     audit,
+    calibration,
     oidc,
     retention,
     roster,
@@ -34,6 +35,7 @@ PLURAL = {"institution_admin": "Admins", "faculty": "Faculty", "student": "Stude
 
 @router.get("/overview")
 def overview(
+    request: Request,
     db: DbSession,
     principal: Annotated[Principal, Depends(require(Perm.ANALYTICS_INSTITUTION))],
 ) -> dict[str, Any]:
@@ -48,9 +50,16 @@ def overview(
     assignments = list(
         db.scalars(select(Assignment).where(Assignment.institution_id == iid))
     )
+    # An admin who also teaches a course with calibration items they have not
+    # marked blind yet sees no AI-derived figures for those assessments.
+    gate = calibration.blind_gate(db, principal, [a.id for a in assignments])
+    shown: list[uuid.UUID] = []
     per_assignment = []
     for a in assignments:
-        stats = cohort_analytics(db, [a])
+        to_mark = gate.to_mark_in(a.id)
+        if not to_mark:
+            shown.append(a.id)
+        stats = cohort_analytics(db, [a], to_mark=to_mark)
         subs = db.scalar(
             select(func.count())
             .select_from(Submission)
@@ -61,6 +70,7 @@ def overview(
                 **serializers.assignment(db, a),
                 "submissions": subs,
                 "avg_ai_percent": stats["avg_ai_percent"],
+                "ai_withheld": stats["ai_withheld"],
                 "avg_final_percent": stats["avg_final_percent"],
                 "risk": stats["risk"],
                 "override_rate": stats["override_rate"],
@@ -71,11 +81,18 @@ def overview(
             OrgUnit.institution_id == iid, OrgUnit.kind == "programme"
         )
     )
+    if calibration.note_seen(
+        db,
+        principal,
+        gate.markable_in(shown),
+        getattr(request.state, "request_id", None),
+    ):
+        db.commit()
     return {
         "members": {PLURAL.get(k, ROLE_LABELS.get(k, k)): v for k, v in roles.items()},
         "programmes": [{"name": p.name, "code": p.code} for p in programmes],
         "assignments": per_assignment,
-        "cohort": cohort_analytics(db, assignments),
+        "cohort": cohort_analytics(db, assignments, to_mark=gate.to_mark),
     }
 
 

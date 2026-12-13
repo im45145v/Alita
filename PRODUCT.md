@@ -185,7 +185,9 @@ rate, and student dispute rate.
    kappa, from the decisions faculty already record. A blind calibration
    set is built: faculty mark sampled submissions without the AI's marks in
    view, and the report shows agreement with those blind marks beside the
-   usual figures, so the anchoring gap is visible. Still to do: collect the
+   usual figures, so the anchoring gap is visible; screens hold back the
+   AI's marks and cohort averages from anyone who can still mark an item blind.
+   Still to do: collect the
    faculty-graded calibration data itself.)
 3. **Video viva at scale:** (Done: an optional background worker on a
    PostgreSQL job queue transcribes and checks answers outside the upload

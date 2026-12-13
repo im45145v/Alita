@@ -81,7 +81,12 @@ export function AnalyticsView({ data }: { data: Analytics }) {
   return (
     <div className="grid-2">
       <Card title="Cohort performance by criterion (AI recommendation)">
-        {data.criteria.length ? (
+        {data.ai_withheld ? (
+          <div className="alert alert-info" role="note">
+            {data.ai_withheld_reason} Calibration items left to mark:{" "}
+            {data.to_mark}.
+          </div>
+        ) : data.criteria.length ? (
           <div className="bars">
             {data.criteria.map((c) => (
               <div key={c.name} className="bar-row">
@@ -98,6 +103,11 @@ export function AnalyticsView({ data }: { data: Analytics }) {
         )}
       </Card>
       <Card title="Distribution & integrity">
+        {data.ai_withheld && (
+          <p className="muted">
+            The AI score distribution is hidden for the same reason.
+          </p>
+        )}
         <div className="histogram">
           {data.distribution.map((d) => (
             <div key={d.label} className="hist-col">
@@ -114,7 +124,11 @@ export function AnalyticsView({ data }: { data: Analytics }) {
         <div className="kv">
           <span>Average AI recommendation</span>
           <strong>
-            {data.avg_ai_percent == null ? "—" : `${data.avg_ai_percent}%`}
+            {data.ai_withheld
+              ? "Hidden"
+              : data.avg_ai_percent == null
+                ? "—"
+                : `${data.avg_ai_percent}%`}
           </strong>
           <span>Average released result</span>
           <strong>
@@ -155,10 +169,14 @@ export default function FacultyAssignment({
   const { data: roster } = useApi<RosterRow[]>(
     `/assignments/${id}/submissions`,
   );
-  const { data: analytics } = useApi<Analytics>(`/assignments/${id}/analytics`);
   const [tab, setTab] = useState<
     "submissions" | "rubric" | "analytics" | "accommodations"
   >("submissions");
+  // Fetched only when the tab is opened: once your blind marks are in,
+  // seeing the AI's cohort figures makes them final.
+  const { data: analytics } = useApi<Analytics>(
+    tab === "analytics" ? `/assignments/${id}/analytics` : null,
+  );
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
