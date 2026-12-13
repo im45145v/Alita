@@ -579,6 +579,56 @@ class ScoreDecision(Base):
     created_at: Mapped[datetime] = _created()
 
 
+class CalibrationItem(Base):
+    """A submission placed in its assessment's blind calibration set.
+
+    Faculty mark calibration items without seeing the AI's marks, its
+    evidence or anyone else's marks (``blind_marks``), so the agreement
+    report can compare the AI with marks it could not have anchored.
+    ``how`` records whether the item was sampled at random or picked by
+    hand. Append-only: the set is a record of how the sample was drawn.
+    """
+
+    __tablename__ = "calibration_items"
+    __table_args__ = (UniqueConstraint("submission_id"),)
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    assignment_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("assignments.id", ondelete="CASCADE"), index=True
+    )
+    submission_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("submissions.id", ondelete="CASCADE"), index=True
+    )
+    how: Mapped[str] = mapped_column(String(20))
+    added_by: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = _created()
+
+
+class BlindMark(Base):
+    """Append-only blind faculty mark on one criterion of a calibration item;
+    the latest row per (item, criterion, reviewer) counts.
+
+    Evidence for calibration only: never read by decisions, release or any
+    student view. ``evaluation_run_id`` fixes which AI recommendation the
+    mark is compared with (the latest run when the mark was given)."""
+
+    __tablename__ = "blind_marks"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    calibration_item_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("calibration_items.id", ondelete="CASCADE"), index=True
+    )
+    evaluation_run_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("evaluation_runs.id")
+    )
+    criterion_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("rubric_criteria.id")
+    )
+    reviewer_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id"))
+    marks: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[datetime] = _created()
+
+
 class Result(Base):
     __tablename__ = "results"
     id: Mapped[uuid.UUID] = _pk()
@@ -700,6 +750,11 @@ TENANT_REFERENCES: tuple[tuple[str, str, str], ...] = (
     ("oidc_login_states", "provider_id", "identity_providers"),
     ("criterion_learning_goals", "criterion_id", "rubric_criteria"),
     ("criterion_learning_goals", "goal_id", "learning_goals"),
+    ("calibration_items", "assignment_id", "assignments"),
+    ("calibration_items", "submission_id", "submissions"),
+    ("blind_marks", "calibration_item_id", "calibration_items"),
+    ("blind_marks", "evaluation_run_id", "evaluation_runs"),
+    ("blind_marks", "criterion_id", "rubric_criteria"),
 )
 
 

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
+import CalibrationSetCard from "../components/CalibrationSetCard";
 import {
   Badge,
   Card,
@@ -346,6 +347,9 @@ export default function FacultyAssignment({
       )}
       {tab === "analytics" &&
         (analytics ? <AnalyticsView data={analytics} /> : <Loading />)}
+      {tab === "analytics" && canManage && a.status !== "draft" && (
+        <CalibrationSetCard assignmentId={a.id} />
+      )}
     </>
   );
 }

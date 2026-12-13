@@ -465,6 +465,19 @@ after authorization, with short expiry and exact object/version scope.
   clock starts at `results.released_at`; unreleased submissions keep their
   recordings.
 
+- Built: `calibration_items` and `blind_marks` (migration
+  `0012_blind_calibration`). A calibration item puts one submission
+  (unique) into its assessment's blind calibration set, with `how`
+  (`random` or `picked`) and `added_by`. A blind mark is one faculty
+  member's mark on one criterion of an item, with the `evaluation_run_id`
+  whose AI recommendation it is compared with; the latest row per item,
+  criterion and reviewer counts. Composite tenant keys to `assignments`,
+  `submissions`, `calibration_items`, `evaluation_runs` and
+  `rubric_criteria` (listed in `TENANT_REFERENCES`). Both tables are
+  evidence of how the AI was measured: `alita_append_only` trigger,
+  `tenant_isolation` policy, `SELECT, INSERT` for `alita_app`. Nothing that
+  builds decisions, results or student views reads them.
+
 ## Unresolved database decisions
 
 Approve before Phase 1 schema work: shared DB/RLS vs dedicated tenant database

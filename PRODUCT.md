@@ -180,9 +180,11 @@ rate, and student dispute rate.
    faculty-graded MBA projects. Ship the LLM path only once agreement with
    faculty beats the heuristic baseline. (Done: the "AI agreement" report
    measures that agreement per criterion and per engine, including weighted
-   kappa, from the decisions faculty already record. Still to do: a blind
-   calibration set, since faculty currently see the AI's marks before
-   deciding.)
+   kappa, from the decisions faculty already record. A blind calibration
+   set is built: faculty mark sampled submissions without the AI's marks in
+   view, and the report shows agreement with those blind marks beside the
+   usual figures, so the anchoring gap is visible. Still to do: collect the
+   faculty-graded calibration data itself.)
 3. **Video viva at scale:** (Done: an optional background worker on a
    PostgreSQL job queue transcribes and checks answers outside the upload
    request, with retries, ADR 0005. A faculty review queue with viva flag

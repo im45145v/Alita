@@ -109,6 +109,32 @@ descriptors, else on five equal ranges, named in `kappa_buckets`. An
 assessment outside the caller's scope is a 404. Empty scopes return
 `decisions: 0` and nulls.
 
+### Built: blind calibration
+
+| Method and path                             | Permission          | Purpose                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/assignments/{id}/calibration`  | `assignment.manage` | Course faculty only (else 404). The calibration set: items labelled "Item 1", "Item 2" with how each was chosen and how many faculty marked it blind, and how many submissions with AI marks are not yet in it. No student names.                                                                                                            |
+| `POST /api/v1/assignments/{id}/calibration` | `assignment.manage` | Body `{sample_size}` (1 to 50, a random sample of submissions that have AI marks) or `{submission_ids}`. Items are append-only. Audited as `calibration.items_added`.                                                                                                                                                                        |
+| `GET /api/v1/calibration`                   | `submission.review` | Calibration items in the courses the caller teaches, with whether the caller has marked each and can still mark it blind.                                                                                                                                                                                                                    |
+| `GET /api/v1/calibration/{item_id}`         | `submission.review` | Course faculty only. The rubric, the submission text and student note, the viva transcript, and the caller's own blind marks. Never the AI's marks, levels, rationale, evidence or integrity signals, decisions, other faculty marks or the name.                                                                                            |
+| `POST /api/v1/calibration/{item_id}/marks`  | `submission.review` | Body `{marks: [{criterion_id, marks}]}`. Appends blind marks (latest per criterion counts). 409 if the caller has recorded decisions on the submission or opened its review page while it was in the set (`GET /api/v1/submissions/{id}` as course faculty records `calibration.ai_marks_seen` once). Audited as `calibration.blind_marked`. |
+| `GET /api/v1/analytics/agreement/blind.csv` | `analytics.course`  | Same filters as the report. One row per counted blind mark, `blind_marks` and `differs_from_ai` in place of `final_marks` and `overridden`. 403 while the caller can still mark a calibration item in scope blind and has not marked it. Audited as `analytics.blind_agreement_exported`.                                                    |
+
+`GET /api/v1/analytics/agreement` also returns `blind`: `calibration_items`,
+`marked_items`, `overall`, `per_criterion` and `per_engine` computed with the
+same functions against blind marks (the latest per item, criterion and faculty
+member, compared with the AI marks of the run current when it was given), and
+`unblind_same_submissions`, the usual figures restricted to the
+(submission, criterion) pairs that have blind marks. While the caller can
+still mark a calibration item in scope blind and has not marked it, `blind` is
+only `{withheld: true, reason, calibration_items, to_mark}`. Once the figures
+or the blind CSV are shown to someone who can mark those items, each is
+recorded as `calibration.ai_marks_seen`, so their blind marks become final.
+The review queue and the assessment roster send `ai_total: null` for
+calibration submissions the caller could still mark blind.
+
+Adding a submission another request added at the same moment returns 409.
+
 ### Built: institution sign-in (OpenID Connect)
 
 | Method and path                          | Permission | Purpose                                                                                                                                                                                                             |

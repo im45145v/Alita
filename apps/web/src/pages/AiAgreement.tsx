@@ -2,12 +2,18 @@ import { useState } from "react";
 import {
   agreementQuery,
   agreementReading,
+  blindGapPoints,
+  blindGapRows,
+  blindReading,
+  blindWithheld,
   bucketsText,
   kappaLabel,
   leanText,
   percent,
   type AgreementMetrics,
   type AgreementReport,
+  type BlindAgreement,
+  type BlindWithheld,
 } from "../agreement";
 import { Card, Empty, ErrorNote, Loading, PageHeader } from "../components/ui";
 import { useApi } from "../hooks";
@@ -39,6 +45,170 @@ const METRIC_HEADS = [
   "Override rate",
   "Kappa",
 ];
+
+function gapText(points: number | null): string {
+  if (points === null) return "n/a";
+  if (points === 0) return "No change";
+  return points > 0 ? `${points} points lower` : `${-points} points higher`;
+}
+
+function BlindWithheldCard({ blind }: { blind: BlindWithheld }) {
+  return (
+    <Card title="Blind calibration">
+      <Empty title="Blind figures wait for your blind marks">
+        These figures put the AI's marks beside colleagues' blind marks, so they
+        are shown once you have blind-marked every calibration item you can mark
+        in this view. {blind.to_mark} of {blind.calibration_items} calibration
+        item{blind.calibration_items === 1 ? "" : "s"} still to mark on the
+        Blind marking page. Seeing the figures makes your blind marks final.
+      </Empty>
+    </Card>
+  );
+}
+
+function BlindCard({
+  report,
+  blind,
+  qs,
+}: {
+  report: AgreementReport;
+  blind: BlindAgreement;
+  qs: string;
+}) {
+  const b = blind.overall;
+  const reading = blindReading(report);
+  const rows = blindGapRows(report.per_criterion, blind.per_criterion);
+  return (
+    <Card
+      title="Blind calibration"
+      action={
+        b.decisions > 0 && (
+          <a
+            className="btn btn-secondary btn-sm"
+            href={`/api/v1/analytics/agreement/blind.csv${qs}`}
+            download="ai-agreement-blind.csv"
+          >
+            Download blind CSV
+          </a>
+        )
+      }
+    >
+      {b.decisions === 0 ? (
+        <Empty title="No blind marks yet">
+          Faculty see the AI's marks when they decide, which can pull their
+          marks towards the AI. To measure agreement without that pull, add
+          submissions to an assessment's calibration set and mark them on the
+          Blind marking page. {blind.calibration_items} calibration item
+          {blind.calibration_items === 1 ? "" : "s"} in this view.
+        </Empty>
+      ) : (
+        <>
+          {reading && (
+            <p className="agreement-reading" data-testid="blind-reading">
+              {reading}
+            </p>
+          )}
+          <p className="muted">
+            {blind.marked_items} of {blind.calibration_items} calibration items
+            marked blind.
+          </p>
+          <table className="table">
+            <thead>
+              <tr>
+                <th />
+                <th>Marks</th>
+                <th>Within 10%</th>
+                <th>Exact</th>
+                <th>Lean</th>
+                <th>Kappa</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(
+                [
+                  [
+                    "Faculty saw the AI's marks (all decisions)",
+                    report.overall,
+                  ],
+                  [
+                    "Faculty saw the AI's marks (same submissions)",
+                    blind.unblind_same_submissions,
+                  ],
+                  ["Blind marks", b],
+                ] as [string, AgreementMetrics][]
+              ).map(([label, m]) => (
+                <tr key={label}>
+                  <td>
+                    <strong>{label}</strong>
+                  </td>
+                  <td>{m.decisions}</td>
+                  <td>{percent(m.within_10_rate)}</td>
+                  <td>{percent(m.exact_rate)}</td>
+                  <td>{leanText(m)}</td>
+                  <td>{m.kappa === null ? "n/a" : m.kappa.toFixed(2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <h4>By criterion</h4>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Criterion</th>
+                <th>Within 10%, AI marks seen</th>
+                <th>Within 10%, blind</th>
+                <th>Blind compared with seen</th>
+                <th>Blind marks</th>
+                <th>Blind kappa</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={`${r.key}-${r.name}`}>
+                  <td>
+                    <strong>{r.name}</strong>
+                  </td>
+                  <td>
+                    {r.unblind ? percent(r.unblind.within_10_rate) : "n/a"}
+                  </td>
+                  <td>{percent(r.blind.within_10_rate)}</td>
+                  <td>{gapText(blindGapPoints(r.unblind, r.blind))}</td>
+                  <td>{r.blind.decisions}</td>
+                  <td>
+                    {r.blind.kappa === null ? "n/a" : r.blind.kappa.toFixed(2)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <h4>By AI engine</h4>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Engine</th>
+                {METRIC_HEADS.map((h) => (
+                  <th key={h}>
+                    {h === "Override rate" ? "Differs from AI" : h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {blind.per_engine.map((en) => (
+                <tr key={`${en.provider}-${en.model}`}>
+                  <td>
+                    <strong>{en.label}</strong>
+                  </td>
+                  <MetricCells m={en} />
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+    </Card>
+  );
+}
 
 export default function AiAgreement() {
   const [assignment, setAssignment] = useState("");
@@ -204,6 +374,11 @@ export default function AiAgreement() {
           </Card>
         </>
       )}
+      {blindWithheld(data.blind) ? (
+        <BlindWithheldCard blind={data.blind} />
+      ) : (
+        data.blind && <BlindCard report={data} blind={data.blind} qs={qs} />
+      )}
       <Card title="How these figures are worked out">
         <ul className="agreement-method">
           <li>
@@ -224,6 +399,16 @@ export default function AiAgreement() {
             rubric's four bands (80, 60 and 40 percent cut points) when every
             criterion in the group has them, otherwise into five equal ranges. 1
             is perfect agreement and 0 is what chance alone would give.
+          </li>
+          <li>
+            Blind marks are given on calibration items by faculty who cannot see
+            the AI's marks, its evidence or other faculty marks, and who have
+            not recorded a decision on that submission. The latest blind mark
+            per item, criterion and faculty member counts. Blind marks are only
+            for this comparison: they never change a student's result. If you
+            can still mark calibration items in this view, the blind figures and
+            the blind CSV are shown once your own blind marks are in, and seeing
+            them makes your blind marks final.
           </li>
           <li>
             The CSV has one row per decision with marks, engine and reviewer

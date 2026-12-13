@@ -226,7 +226,8 @@ behaviour is unchanged.
   lacks `BYPASSRLS`, has no DDL, and gets explicit grants per table:
   `SELECT, INSERT` only on `audit_logs`, `interview_turns`,
   `score_decisions` and `criterion_recommendations` (matching the
-  append-only triggers), `SELECT` only on `identity_providers`, no `DELETE`
+  append-only triggers; later migrations add `recording_deletions`,
+  `calibration_items` and `blind_marks` the same way), `SELECT` only on `identity_providers`, no `DELETE`
   on `learning_goals` (retired, never deleted), `background_jobs` (never
   purged by the application) or `users`, no `UPDATE` on
   `criterion_learning_goals` (mappings are added and removed), and on
@@ -439,3 +440,27 @@ key ownership, audio/transcript consent, transcript and document retention
 policies, log retention/access, incident response, and student deletion policy
 need approval. See `docs/security/security-audit.md` for current implementation
 gaps.
+
+## Blind calibration marks
+
+Blind marks (`blind_marks`, migration `0012_blind_calibration`) exist only to
+measure the AI. They are append-only, tenant-scoped with composite keys and
+row-level security, and no code that builds decisions, results, release or
+any student response reads them. The blind marking endpoint is built from an
+allow-list of fields (rubric, submission text, student note, viva transcript,
+the caller's own marks); a test walks its response and fails on any AI,
+decision or other-marker key, on the AI's rationale text, on another faculty
+member's mark and on the student's name. Faculty who recorded decisions on a
+submission, or opened its review page as course faculty while it was in a
+calibration set (written once to the audit log as `calibration.ai_marks_seen`),
+get 409 when they try to mark it blind. Screens that would otherwise show
+the AI's marks to someone who can still mark an item blind hold them back:
+the review queue and assessment roster send no AI total for it, and the blind
+agreement figures and blind CSV (AI marks beside colleagues' blind marks) are
+withheld until the caller's own blind marks are in, whatever their role;
+seeing them then records `calibration.ai_marks_seen`, making those marks
+final. The limits: a review-page view from before the submission joined the
+set is not known, and cohort analytics still show average AI marks per
+criterion. Calibration and blind-mark actions are
+audited (`calibration.items_added`, `calibration.blind_marked`,
+`analytics.blind_agreement_exported`, the last two without the marks).

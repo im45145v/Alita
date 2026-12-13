@@ -48,6 +48,8 @@ pytestmark = pytest.mark.skipif(not PG_URL, reason="ALITA_TEST_PG_URL not set")
 CSRF = {"x-alita-csrf": "1"}
 APPEND_ONLY = {
     "audit_logs",
+    "blind_marks",
+    "calibration_items",
     "criterion_recommendations",
     "interview_turns",
     "recording_deletions",
