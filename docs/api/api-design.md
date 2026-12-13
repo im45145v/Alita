@@ -132,7 +132,17 @@ Failure codes: `expired`, `cancelled`, `not_on_roster`, `email_unverified`,
 `provider_misconfigured`, `unknown_provider`. Providers are managed with
 `python -m alita.sso` by the platform operator, so there is no admin API for
 them yet. `GET /api/v1/admin/members` now also returns `sso` (true once the
-person has signed in with their institution).
+person has signed in with their institution) and `sign_in` (`institution` when
+this institution allows only its own sign-in for the person, else `any`).
+
+SSO-only policy: `GET /api/v1/admin/sign-in-policy` (`members.read`) returns
+`{sso_only, in_effect, covered_domains, providers}`, read-only; the operator
+sets it with `python -m alita.sso policy <slug> --sso-only on|off`. While it is
+on, `POST /api/v1/auth/login` answers every email in a covered domain that it
+does not sign in with 403 and
+`detail: {code: "sso_required", message, provider, display_name}`, whatever
+the password; setup-link issue returns 409 and setup-link use returns 410 for
+covered people.
 
 ### Built: learning goals and assurance of learning
 

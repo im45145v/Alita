@@ -33,6 +33,42 @@ interface Member {
   email: string;
   role: string;
   account: "active" | "setup_pending";
+  // "institution": this institution allows only its own sign-in for them.
+  sign_in?: "institution" | "any";
+}
+
+interface SignInPolicy {
+  sso_only: boolean;
+  in_effect: boolean;
+  covered_domains: string[];
+  providers: { name: string; domains: string[] }[];
+}
+
+export const INSTITUTION_ONLY = "Sign-in: institution account only";
+
+/** Read-only: only the platform operator changes the sign-in policy. */
+export function SignInPolicyNote({ refreshKey = 0 }: { refreshKey?: number }) {
+  const { data } = useApi<SignInPolicy>(
+    `/admin/sign-in-policy?refresh=${refreshKey}`,
+  );
+  if (!data || data.sso_only !== true) return null;
+  if (!data.in_effect)
+    return (
+      <div className="alert alert-warn">
+        Your institution requires sign-in with the institution account, but no
+        sign-in provider is enabled right now, so people can use their passwords
+        until the platform operator enables one.
+      </div>
+    );
+  return (
+    <div className="alert alert-info">
+      <strong>{INSTITUTION_ONLY}</strong> for email addresses at{" "}
+      {data.covered_domains.join(", ")} (
+      {data.providers.map((p) => p.name).join(", ")}). These people can&apos;t
+      sign in with a password and don&apos;t get setup links. Only the platform
+      operator can change this policy.
+    </div>
+  );
 }
 
 const TEMPLATE =
@@ -252,24 +288,32 @@ function PendingAccounts({ refreshKey }: { refreshKey: number }) {
                   </td>
                   <td>{m.role}</td>
                   <td className="right">
-                    <button
-                      className="btn btn-secondary btn-sm"
-                      disabled={busy === m.id}
-                      onClick={() => void reissue(m)}
-                    >
-                      New setup link
-                    </button>
+                    {m.sign_in === "institution" ? (
+                      <span className="muted">{INSTITUTION_ONLY}</span>
+                    ) : (
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        disabled={busy === m.id}
+                        onClick={() => void reissue(m)}
+                      >
+                        New setup link
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         ) : (
-          <p className="muted">Everyone imported so far has set a password.</p>
+          <p className="muted">
+            Everyone imported so far has set a password or signed in with their
+            institution account.
+          </p>
         )}
         <p className="fine">
           A new link replaces any earlier one for that person. Links are only
-          available for accounts that have never set a password.
+          available for accounts that have never set a password, and not for
+          people who must sign in with the institution account.
         </p>
       </Card>
     </>
@@ -360,6 +404,7 @@ export default function AdminRoster() {
           {done.unchanged} unchanged.
         </div>
       )}
+      <SignInPolicyNote />
       <SetupLinks links={links} />
       <Card
         title="Roster file"

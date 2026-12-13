@@ -163,14 +163,14 @@ rate, and student dispute rate.
 
 ## Next three priorities
 
-1. **Institutional SSO + tenant hardening:** an SSO-only option per
-   institution and MFA for admins, then switching row-level security on in
-   the pilot deployment. This unblocks any real pilot with IT sign-off.
-   (Done: CSV roster import with setup links, composite tenant foreign keys,
-   OIDC sign-in for rostered people with Google Workspace, Microsoft Entra or
-   any OpenID Connect provider, and opt-in PostgreSQL row-level security with
-   the least-privilege role `alita_app`, which the background worker also
-   runs as, one institution per job.)
+1. **Institutional SSO + tenant hardening:** MFA for admins, then switching
+   row-level security on in the pilot deployment. This unblocks any real
+   pilot with IT sign-off. (Done: CSV roster import with setup links,
+   composite tenant foreign keys, OIDC sign-in for rostered people with
+   Google Workspace, Microsoft Entra or any OpenID Connect provider, an
+   SSO-only option per institution set by the platform operator, and opt-in
+   PostgreSQL row-level security with the least-privilege role `alita_app`,
+   which the background worker also runs as, one institution per job.)
 2. **Calibrated AI scoring:** add a self-hosted LLM and embeddings (pgvector)
    for retrieval-grounded scoring, then calibrate against about 100
    faculty-graded MBA projects. Ship the LLM path only once agreement with

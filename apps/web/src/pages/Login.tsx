@@ -1,7 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { ErrorNote } from "../components/ui";
-import { NO_SSO, ssoErrorFromHash, ssoStartUrl } from "../sso";
+import {
+  NO_SSO,
+  SSO_REQUIRED,
+  ssoErrorFromHash,
+  ssoRequired,
+  ssoStartUrl,
+} from "../sso";
 
 type Discovery =
   | { available: false }
@@ -33,6 +39,8 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The institution allows only its own sign-in for this email.
+  const [institutionOnly, setInstitutionOnly] = useState(false);
 
   // Back from an institution sign-in that didn't go through.
   useEffect(() => {
@@ -73,11 +81,17 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
     event?.preventDefault();
     setBusy(true);
     setError(null);
+    setInstitutionOnly(false);
     try {
       await api("/auth/login", { body: override ?? { email, password } });
       onSignedIn();
     } catch (err) {
-      setError((err as Error).message);
+      if (err instanceof ApiError && ssoRequired(err.status, err.data)) {
+        setInstitutionOnly(true);
+        setError(SSO_REQUIRED);
+      } else {
+        setError((err as Error).message);
+      }
     } finally {
       setBusy(false);
     }
@@ -145,11 +159,14 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
             />
           </label>
           <ErrorNote message={error} />
-          <button className="btn btn-primary btn-block" disabled={busy}>
+          <button
+            className={`btn ${institutionOnly ? "btn-secondary" : "btn-primary"} btn-block`}
+            disabled={busy}
+          >
             {busy ? "Signing in…" : "Sign in"}
           </button>
           <button
-            className="btn btn-secondary btn-block"
+            className={`btn ${institutionOnly ? "btn-primary" : "btn-secondary"} btn-block`}
             type="button"
             disabled={busy}
             onClick={() => void institutionSignIn()}

@@ -32,3 +32,18 @@ export function ssoStartUrl(provider: string, email: string): string {
 
 export const NO_SSO =
   "Your institution hasn't set up single sign-on in Alita. Sign in with your password.";
+
+export const SSO_REQUIRED =
+  "Your institution requires you to sign in with your institution account. Use Sign in with your institution.";
+
+/** Whether a failed password sign-in was refused because the institution
+ * allows only its own sign-in for this email (HTTP 403, code sso_required). */
+export function ssoRequired(status: number, data: unknown): boolean {
+  if (status !== 403 || !data || typeof data !== "object") return false;
+  const detail = (data as { detail?: unknown }).detail;
+  return (
+    !!detail &&
+    typeof detail === "object" &&
+    (detail as { code?: unknown }).code === "sso_required"
+  );
+}
