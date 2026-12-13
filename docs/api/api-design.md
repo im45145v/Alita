@@ -95,10 +95,11 @@ internal handlers.
 
 ### Built: AI agreement report
 
-| Method and path                       | Permission         | Purpose                                                                                                                                                                                                                                                                          |
-| ------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/analytics/agreement`     | `analytics.course` | Optional `assignment_id`, `provider`, `model`. Agreement between AI and faculty marks, overall, `per_criterion` and `per_engine`, plus the assessments and engines in scope for filters. Faculty get the courses they teach; `analytics.institution` gets the whole institution. |
-| `GET /api/v1/analytics/agreement.csv` | `analytics.course` | Same filters. One row per decision: assessment, criterion, engine, AI marks, final marks, max marks, reviewer role, overridden. No student names or reasons; cells starting `= + - @` are defused. Audited as `analytics.agreement_exported`.                                    |
+| Method and path                           | Permission         | Purpose                                                                                                                                                                                                                                                                          |
+| ----------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/analytics/agreement`         | `analytics.course` | Optional `assignment_id`, `provider`, `model`. Agreement between AI and faculty marks, overall, `per_criterion` and `per_engine`, plus the assessments and engines in scope for filters. Faculty get the courses they teach; `analytics.institution` gets the whole institution. |
+| `GET /api/v1/analytics/agreement.csv`     | `analytics.course` | Same filters. One row per decision: assessment, criterion, engine, AI marks, final marks, max marks, reviewer role, overridden. No student names or reasons; cells starting `= + - @` are defused. Audited as `analytics.agreement_exported`.                                    |
+| `GET /api/v1/analytics/agreement/gap.csv` | `analytics.course` | Same filters. One row per group of `gap_by_group` (below): dimension, group, students, decisions, mean gap, within one band, the rest's mean gap, gap against the rest, note. Hidden groups carry only the note. Audited as `analytics.gap_by_group_exported`.                   |
 
 Counted rows are the latest decision per submission and criterion. Exact means
 within 0.01 marks; within 10% means within a tenth of the criterion's maximum;
@@ -108,6 +109,18 @@ generous); kappa is quadratic weighted kappa on the rubric's four bands
 descriptors, else on five equal ranges, named in `kappa_buckets`. An
 assessment outside the caller's scope is a 404. Empty scopes return
 `decisions: 0` and nulls.
+
+The report also returns `gap_by_group` (`alita/score_gap.py`), computed on the
+same filtered decisions and never on blind marks: `min_students` (5),
+`overall`, and `dimensions` (`section`, `viva_mode`, `accommodation`), each
+with `groups` of `students`, `decisions`, `mean_gap_percent` (mean of AI minus
+faculty as a share of the criterion maximum), `within_one_band_rate` (same or
+neighbouring band), `rest_mean_gap_percent` and `gap_vs_rest_points`. A group
+with fewer than 5 students has `hidden: "fewer_than_min_students"` and null
+figures; further groups of the same dimension (smallest first) get
+`hidden: "protects_smaller_group"` until the hidden groups hold at least 5
+distinct students together (a student in two sections counts once), so a
+hidden group cannot be worked out by subtraction.
 
 ### Built: blind calibration
 
@@ -212,11 +225,11 @@ criteria's maximum marks. The overall row does the same across courses.
 
 ### Built: faculty viva review
 
-| Method and path                                     | Permission                    | Purpose                                                                                                                                                                                                                                 |
-| --------------------------------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/review-queue`                          | `submission.review`           | Optional `assignment_id` and `sort` (`priority`, the default, or `viva_flags`). Each row now has `viva_flags` (count) and `viva_flag_summary` (`[{code, label, count}]`). With `sort=viva_flags`, `order` lists the most flagged first. |
-| `GET /api/v1/submissions/{id}`                      | owner student, course faculty | Staff responses add `interview.review_flags`: `[{sequence, code, label, offset_s}]`, one per answer-level viva signal, in answer order. `null` for the student. `offset_s` is seconds into the clip when the signal points at a moment. |
-| `GET /api/v1/interviews/{id}/turns/{seq}/recording` | owner student, course faculty | Unchanged: the only way to fetch a clip. A faculty request from the start of the file is audited as `recording.viewed`; seeks (later byte ranges) are not.                                                                              |
+| Method and path                                     | Permission                    | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| --------------------------------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/review-queue`                          | `submission.review`           | Optional `assignment_id` and `sort` (`priority`, the default, or `viva_flags`). Each row now has `viva_flags` (count) and `viva_flag_summary` (`[{code, label, count}]`). With `sort=viva_flags`, `order` lists the most flagged first.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `GET /api/v1/submissions/{id}`                      | owner student, course faculty | Staff responses add `interview.review_flags`: `[{sequence, code, label, offset_s, offset_end_s}]`, one per answer-level viva signal, in answer order. `null` for the student. `offset_s` is seconds into the clip when the signal points at a moment; `offset_end_s` is where the flagged stretch ends (longest silent, faceless or still stretch, from `media.signals` `silence_*`, `face_missing_*`, `static_*` `_from_s`/`_to_s`), or `null` for a single moment, an answer analysed before end times were stored, or a stretch still open where frame sampling stopped. `no_speech_detected` carries a time only when the audio energy check found almost no speech, not when only speech-to-text heard no words. |
+| `GET /api/v1/interviews/{id}/turns/{seq}/recording` | owner student, course faculty | Unchanged: the only way to fetch a clip. A faculty request from the start of the file is audited as `recording.viewed`; seeks (later byte ranges) are not.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 Viva flags are counted from stored data only, tenant and course scoped like the
 rest of the queue: each answer's media and analysis flags (no speech, face not

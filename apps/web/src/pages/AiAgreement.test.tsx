@@ -6,9 +6,12 @@ import {
   agreementReading,
   blindGapPoints,
   blindReading,
+  gapVsRestText,
   kappaLabel,
+  meanGapText,
   type AgreementMetrics,
   type AgreementReport,
+  type GapByGroup,
 } from "../agreement";
 import AiAgreement from "./AiAgreement";
 
@@ -290,6 +293,96 @@ describe("blind helpers", () => {
     });
     expect(blindReading(higher)).toBe(
       "On blind marks the AI was within 10% of faculty on 90% of marks, 12 points higher than when faculty could see the AI's marks. This is based on 1 blind mark, so treat it as an early read.",
+    );
+  });
+});
+
+const GAP: GapByGroup = {
+  min_students: 5,
+  overall: {
+    students: 12,
+    decisions: 12,
+    mean_gap_percent: -6.7,
+    within_one_band_rate: 0.583,
+  },
+  dimensions: [
+    {
+      key: "section",
+      label: "Course section",
+      groups: [
+        {
+          key: "u1",
+          label: "Section A (PGP-2025-A)",
+          hidden: null,
+          note: null,
+          students: 6,
+          decisions: 6,
+          mean_gap_percent: 20,
+          within_one_band_rate: 1,
+          rest_mean_gap_percent: -33.3,
+          gap_vs_rest_points: 53.3,
+        },
+        {
+          key: "none",
+          label: "No section on record",
+          hidden: "fewer_than_min_students",
+          note: "fewer than 5 students",
+          students: null,
+          decisions: null,
+          mean_gap_percent: null,
+          within_one_band_rate: null,
+          rest_mean_gap_percent: null,
+          gap_vs_rest_points: null,
+        },
+      ],
+    },
+  ],
+};
+
+describe("gap by group", () => {
+  let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it("reads gaps out in plain words", () => {
+    expect(meanGapText(20)).toBe("Higher by 20% of max");
+    expect(meanGapText(-6.7)).toBe("Lower by 6.7% of max");
+    expect(meanGapText(0)).toBe("No gap");
+    expect(meanGapText(null)).toBe("n/a");
+    expect(gapVsRestText(53.3)).toBe(
+      "53.3 points more generous than for the rest",
+    );
+    expect(gapVsRestText(-8)).toBe("8 points harsher than for the rest");
+    expect(gapVsRestText(2)).toBe("Close to the rest");
+  });
+
+  it("shows groups, hides small ones and says a gap is not proof", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      respond(report({ gap_by_group: GAP })),
+    );
+    await act(async () => root.render(<AiAgreement />));
+    const text = container.textContent ?? "";
+    expect(text).toContain("Gap by group");
+    expect(
+      container.querySelector('[data-testid="gap-caution"]')?.textContent,
+    ).toContain("not proof of bias");
+    expect(text).toContain("Higher by 20% of max");
+    expect(text).toContain("53.3 points more generous than for the rest");
+    expect(text).toContain("No section on recordFewer than 5 students");
+    const csv = [...container.querySelectorAll("a")].find(
+      (a) => a.textContent === "Download gap CSV",
+    );
+    expect(csv?.getAttribute("href")).toBe(
+      "/api/v1/analytics/agreement/gap.csv",
     );
   });
 });

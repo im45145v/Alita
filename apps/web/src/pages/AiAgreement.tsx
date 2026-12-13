@@ -7,13 +7,17 @@ import {
   blindReading,
   blindWithheld,
   bucketsText,
+  gapVsRestText,
+  hiddenText,
   kappaLabel,
+  meanGapText,
   leanText,
   percent,
   type AgreementMetrics,
   type AgreementReport,
   type BlindAgreement,
   type BlindWithheld,
+  type GapByGroup,
 } from "../agreement";
 import { Card, Empty, ErrorNote, Loading, PageHeader } from "../components/ui";
 import { useApi } from "../hooks";
@@ -210,6 +214,70 @@ function BlindCard({
   );
 }
 
+function GapCard({ gap, qs }: { gap: GapByGroup; qs: string }) {
+  return (
+    <Card
+      title="Gap by group"
+      action={
+        <a
+          className="btn btn-secondary btn-sm"
+          href={`/api/v1/analytics/agreement/gap.csv${qs}`}
+          download="ai-gap-by-group.csv"
+        >
+          Download gap CSV
+        </a>
+      }
+    >
+      <p className="muted" data-testid="gap-caution">
+        Does the AI mark one group higher or lower than faculty do, compared
+        with everyone else? A gap is a prompt to look closer at that group's
+        decisions, not proof of bias: groups differ in the work they hand in.
+        Groups with fewer than {gap.min_students} students show no figures, so
+        no one can be picked out.
+      </p>
+      {gap.dimensions.map((d) => (
+        <div key={d.key}>
+          <h4>{d.label}</h4>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Group</th>
+                <th>Students</th>
+                <th>Decisions</th>
+                <th>AI compared with faculty</th>
+                <th>Within one band</th>
+                <th>Compared with the rest</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.groups.map((g) => (
+                <tr key={g.key}>
+                  <td>
+                    <strong>{g.label}</strong>
+                  </td>
+                  {g.hidden ? (
+                    <td colSpan={5} className="muted">
+                      {hiddenText(g, gap.min_students)}
+                    </td>
+                  ) : (
+                    <>
+                      <td>{g.students}</td>
+                      <td>{g.decisions}</td>
+                      <td>{meanGapText(g.mean_gap_percent)}</td>
+                      <td>{percent(g.within_one_band_rate)}</td>
+                      <td>{gapVsRestText(g.gap_vs_rest_points)}</td>
+                    </>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+    </Card>
+  );
+}
+
 export default function AiAgreement() {
   const [assignment, setAssignment] = useState("");
   const [engine, setEngine] = useState("");
@@ -372,6 +440,7 @@ export default function AiAgreement() {
               </tbody>
             </table>
           </Card>
+          {data.gap_by_group && <GapCard gap={data.gap_by_group} qs={qs} />}
         </>
       )}
       {blindWithheld(data.blind) ? (
@@ -411,8 +480,19 @@ export default function AiAgreement() {
             them makes your blind marks final.
           </li>
           <li>
+            Gap by group uses the same decisions, grouped by course section, by
+            how the viva was answered and by whether the student had a viva
+            accommodation. The AI's gap is its mark minus the faculty decision
+            as a share of the criterion's maximum, averaged over the group.
+            Within one band means the two marks fall in the same or a
+            neighbouring band. A group with fewer than 5 students shows no
+            figures, and another group is hidden where its figures would let a
+            hidden group's be worked out. Blind marks are not used here.
+          </li>
+          <li>
             The CSV has one row per decision with marks, engine and reviewer
-            role. It holds no student names and no faculty reasons.
+            role. It holds no student names and no faculty reasons. The gap CSV
+            has one row per group, with the same groups hidden.
           </li>
         </ul>
       </Card>

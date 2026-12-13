@@ -566,3 +566,13 @@ set is not known, and cohort analytics still show average AI marks per
 criterion. Calibration and blind-mark actions are
 audited (`calibration.items_added`, `calibration.blind_marked`,
 `analytics.blind_agreement_exported`, the last two without the marks).
+
+The gap-by-group view in the agreement report groups decisions only by data
+Alita already holds and that is not a protected characteristic (section,
+viva answer mode, viva accommodation). A group with fewer than 5 students
+shows no figures, and further groups are hidden until the hidden ones hold at
+least 5 distinct students, so a hidden group cannot be recovered by
+subtracting the shown ones from the total; the suppression holds within one
+view only. It reads no blind marks, so it reveals nothing the
+blind section withholds. Its CSV has one row per group, no student names or
+ids, defused cells, and is audited as `analytics.gap_by_group_exported`.

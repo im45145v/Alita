@@ -40,6 +40,7 @@ export interface AgreementReport {
   per_criterion: CriterionAgreement[];
   per_engine: EngineAgreement[];
   blind?: BlindAgreement | BlindWithheld;
+  gap_by_group?: GapByGroup;
 }
 
 /** A lean smaller than this share of the maximum is treated as no lean. */
@@ -209,4 +210,51 @@ export function blindReading(report: AgreementReport): string | null {
       b.overall.decisions === 1 ? "" : "s"
     }, so treat it as an early read.`;
   return text;
+}
+
+/** Figures for one group in the gap-by-group view. Every figure is null
+ * when the group is hidden. */
+export interface GapGroup {
+  key: string;
+  label: string;
+  hidden: "fewer_than_min_students" | "protects_smaller_group" | null;
+  note: string | null;
+  students: number | null;
+  decisions: number | null;
+  mean_gap_percent: number | null;
+  within_one_band_rate: number | null;
+  rest_mean_gap_percent: number | null;
+  gap_vs_rest_points: number | null;
+}
+
+export interface GapByGroup {
+  min_students: number;
+  overall: {
+    students: number;
+    decisions: number;
+    mean_gap_percent: number | null;
+    within_one_band_rate: number | null;
+  };
+  dimensions: { key: string; label: string; groups: GapGroup[] }[];
+}
+
+/** The AI's mean gap from faculty for a group, in plain words. */
+export function meanGapText(p: number | null): string {
+  if (p === null) return "n/a";
+  if (Math.abs(p) < 0.05) return "No gap";
+  return `${p > 0 ? "Higher" : "Lower"} by ${Math.abs(p)}% of max`;
+}
+
+/** How a group's gap compares with every other decision in view. */
+export function gapVsRestText(points: number | null): string {
+  if (points === null) return "n/a";
+  if (Math.abs(points) < LEAN_THRESHOLD_PERCENT) return "Close to the rest";
+  return `${Math.abs(points)} points ${points > 0 ? "more generous" : "harsher"} than for the rest`;
+}
+
+/** What a hidden group shows in place of figures. */
+export function hiddenText(g: GapGroup, minStudents: number): string {
+  if (g.hidden === "fewer_than_min_students")
+    return `Fewer than ${minStudents} students`;
+  return "Hidden so a smaller group cannot be worked out";
 }

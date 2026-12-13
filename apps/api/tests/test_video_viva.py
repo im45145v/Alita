@@ -238,6 +238,9 @@ def test_signals_measure_speech_and_silence(tmp_path: Path) -> None:
     assert s1["has_audio"] and s1["has_video"]
     assert s1["speech_seconds"] >= 1.0
     assert s2["speech_seconds"] < 0.5
+    # Where the quiet stretch is, for the reviewer's jump to the moment.
+    assert s2["silence_from_s"] == 0.0 and s2["silence_to_s"] >= 2.0
+    assert s1["silence_from_s"] is None and s1["silence_to_s"] is None
     assert "no_speech_detected" in media_flags(s2, words=0)
     assert "no_speech_detected" not in media_flags(s1, words=20)
     # Without a transcript, audio energy decides.
