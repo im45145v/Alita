@@ -30,6 +30,9 @@ services:
       # Seals stored two-step sign-in secrets when set (README). Keep it in
       # .env, never in this file or the database.
       MFA_SECRET_KEY: ${MFA_SECRET_KEY:-}
+      # Demo runs: the seeded accounts skip two-step sign-in unless this is
+      # true. Production always requires it for admins.
+      DEMO_REQUIRE_TWO_STEP: ${DEMO_REQUIRE_TWO_STEP:-false}
       WEB_ORIGINS: http://localhost:5173
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       STORAGE_DIR: /data/storage

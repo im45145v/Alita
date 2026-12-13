@@ -190,6 +190,15 @@ unconfirmed new phone expires after 15 minutes and can be cancelled. People
 who sign in through their institution's OpenID Connect provider skip it;
 their provider decides on extra factors.
 
+**Demo mode.** Outside production (`ALITA_ENV` is not `production`), the
+seeded demo accounts in `alita/demo/__init__.py` skip the required step, so
+the one-click demo buttons work without an authenticator app or
+`MFA_SECRET_KEY`. They can still turn it on by choice. Set
+`DEMO_REQUIRE_TWO_STEP=true` to show the admin's setup step in a demo. Any
+other admin still needs it, and production ignores both: the seed refuses to
+run there, admins must use two-step sign-in, and the API refuses to start
+without `MFA_SECRET_KEY`.
+
 Set `MFA_SECRET_KEY` so the stored secrets are encrypted (AES-256-GCM from
 the `cryptography` package, bound to the person's user id). It must be the
 base64 of exactly 32 random bytes, kept out of the repository and the
@@ -216,7 +225,7 @@ one-click buttons for the first three.
 | ----------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Faculty           | `ananya.rao@dim.edu`                               | Teaches SM-401 Strategic Management                                                                                                                                         |
 | Student           | `aarav@dim.edu`                                    | Nothing submitted yet: use for the full student journey                                                                                                                     |
-| Institution admin | `admin@dim.edu`                                    | Analytics, audit trail, AoL. Asks you to set up two-step sign-in with an authenticator app at the first sign-in.                                                            |
+| Institution admin | `admin@dim.edu`                                    | Analytics, audit trail, AoL. Signs in with the password alone in a local demo (see Two-step sign-in).                                                                       |
 | Faculty           | `vikram.iyer@dim.edu`                              | Teaches MR-402 (has a draft SIP assessment)                                                                                                                                 |
 | Students          | `diya@`, `kabir@`, `meera@`, `rohan@dim.edu`       | Kabir: strong report and viva. Meera: generic report and thin viva (high risk). Rohan: viva pending. Seeded vivas are scripted text, labelled "seeded demo · no recording". |
 | Other tenant      | `faculty@northfield.edu`, `student@northfield.edu` | Separate institution, used to show and test isolation                                                                                                                       |

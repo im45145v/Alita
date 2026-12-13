@@ -7,6 +7,9 @@ os.environ["AI_PROVIDER"] = "heuristic"
 # Tests never load real speech models; individual tests inject fakes.
 os.environ["STT_ENGINE"] = "none"
 os.environ["TTS_ENGINE"] = "none"
+# The suite checks that the demo admin must use two-step sign-in, as a real
+# admin would; test_demo_two_step.py covers the demo exception.
+os.environ["DEMO_REQUIRE_TWO_STEP"] = "true"
 # Optional: run the whole API suite against PostgreSQL with row-level
 # security, the API connecting as alita_app (see tests/rls_support.py). Point
 # it at an EMPTY database; every table in it is dropped and recreated.
