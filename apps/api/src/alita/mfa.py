@@ -6,7 +6,9 @@ Who must use it: anyone with an institution-wide permission
 (``permissions.TWO_STEP_REQUIRED_PERMISSIONS``) in any of their active
 memberships. Everyone else may turn it on. People who sign in through their
 institution's OpenID Connect provider never see it; that provider decides
-how many factors they need.
+how many factors they need. Outside production the seeded demo accounts
+(``alita.demo.DEMO_ACCOUNT_EMAILS``) are exempt unless
+``DEMO_REQUIRE_TWO_STEP`` is set, so a local demo needs no authenticator app.
 
 Storing the secret. A TOTP secret must be readable by the server to check a
 code, so it can't be hashed like a password. Alita has no key management
@@ -48,9 +50,11 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from alita import config, rls, totp
+from alita.demo import DEMO_ACCOUNT_EMAILS
 from alita.models import (
     Membership,
     MfaChallenge,
+    User,
     UserMfaFactor,
     UserMfaRecoveryCode,
 )
@@ -190,9 +194,23 @@ def confirmed_factor(db: Session, user_id: uuid.UUID) -> UserMfaFactor | None:
     return factor if factor is not None and factor.confirmed_at else None
 
 
+def demo_exempt(db: Session, user_id: uuid.UUID) -> bool:
+    """Outside production, a seeded demo account may skip the required
+    second step (unless DEMO_REQUIRE_TWO_STEP is set), so a local demo works
+    without an authenticator app. Never true in production."""
+    settings = config.settings
+    if settings.is_production or settings.demo_require_two_step:
+        return False
+    email = db.scalar(select(User.email).where(User.id == user_id))
+    return email is not None and email.lower() in DEMO_ACCOUNT_EMAILS
+
+
 def required_for(db: Session, user_id: uuid.UUID) -> bool:
     """True if any of the person's active memberships, in any institution,
-    carries an institution-wide permission."""
+    carries an institution-wide permission. A seeded demo account outside
+    production is the one exception (see ``demo_exempt``)."""
+    if demo_exempt(db, user_id):
+        return False
     roles = list(
         db.scalars(
             select(Membership.role_code).where(

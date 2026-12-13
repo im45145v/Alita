@@ -41,6 +41,7 @@ class Settings:
     job_max_attempts: int
     db_rls: bool
     mfa_secret_key: str | None
+    demo_require_two_step: bool
 
     @property
     def queue_jobs(self) -> bool:
@@ -114,6 +115,11 @@ def load_settings() -> Settings:
         # without it they are stored readable. Keep it out of the repository
         # and the database.
         mfa_secret_key=os.getenv("MFA_SECRET_KEY") or None,
+        # Outside production the seeded demo accounts skip the required
+        # two-step sign-in, so a demo needs no authenticator app. Set this to
+        # see the admin's setup step in a demo. Production ignores it: two-step
+        # is always required there.
+        demo_require_two_step=_bool("DEMO_REQUIRE_TWO_STEP", False),
     )
 
 

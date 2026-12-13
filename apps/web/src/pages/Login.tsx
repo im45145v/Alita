@@ -310,8 +310,9 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
               </button>
             ))}
             <p className="fine">
-              The admin account asks you to set up two-step sign-in with an
-              authenticator app the first time.
+              In a local demo the admin signs in with the password alone. In
+              production, admins set up two-step sign-in with an authenticator
+              app.
             </p>
           </div>
         )}
