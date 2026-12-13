@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from alita import audit, calibration, serializers, services
-from alita.ai.templates import ASSIGNMENT_KINDS, TEMPLATES
+from alita.ai.templates import ASSIGNMENT_KINDS, CREATIVITY_CRITERION, TEMPLATES
 from alita.deps import CurrentPrincipal, DbSession, Principal, require
 from alita.models import Assignment, OrgUnit, Submission, UnitMembership, User
 from alita.permissions import Perm
@@ -52,6 +52,23 @@ def _rid(request: Request) -> str | None:
     return getattr(request.state, "request_id", None)
 
 
+_CATALOG_CRITERION_FIELDS = (
+    "key",
+    "name",
+    "description",
+    "max_marks",
+    "evidence_source",
+    "descriptors",
+)
+# Marks an optional criterion starts with when added in the rubric editor,
+# the same as "+ Add criterion". Faculty adjust it like any other row.
+OPTIONAL_CRITERION_DEFAULT_MARKS = 10
+
+
+def _catalog_criterion(c: dict[str, Any]) -> dict[str, Any]:
+    return {k: c[k] for k in _CATALOG_CRITERION_FIELDS}
+
+
 @router.get("/catalog")
 def catalog(principal: CurrentPrincipal) -> dict[str, Any]:
     return {
@@ -62,22 +79,16 @@ def catalog(principal: CurrentPrincipal) -> dict[str, Any]:
                 "name": t["name"],
                 "description": t["description"],
                 "kinds": t["kinds"],
-                "criteria": [
-                    {
-                        k: c[k]
-                        for k in (
-                            "key",
-                            "name",
-                            "description",
-                            "max_marks",
-                            "evidence_source",
-                            "descriptors",
-                        )
-                    }
-                    for c in t["criteria"]
-                ],
+                "criteria": [_catalog_criterion(c) for c in t["criteria"]],
             }
             for t in TEMPLATES.values()
+        ],
+        # Criteria faculty can add to any rubric in one click; not part of a
+        # template, so template weights are unchanged.
+        "optional_criteria": [
+            _catalog_criterion(
+                {"max_marks": OPTIONAL_CRITERION_DEFAULT_MARKS, **CREATIVITY_CRITERION}
+            )
         ],
     }
 
