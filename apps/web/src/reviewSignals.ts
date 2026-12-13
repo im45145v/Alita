@@ -1,30 +1,4 @@
-import type { QueueReason, Turn } from "./types";
-
-/** Per-answer signals worth a faculty look, with plain labels. These are
- * measurements to check against the recording, never findings. */
-export const TURN_SIGNAL_LABEL: Record<string, string> = {
-  check_code_not_heard: "check code not heard",
-  video_static: "picture barely changes",
-  face_not_visible: "face not visible",
-  no_speech_detected: "no speech detected",
-  long_delay_before_answer: "long gap before answering",
-  transcript_from_browser: "transcript from browser",
-  typed_fallback: "typed, not recorded",
-  read_from_report: "read from report",
-  thin: "thin answer",
-  ungrounded: "not grounded in report",
-};
-
-export function turnSignals(turn: Turn): string[] {
-  if (turn.speaker !== "student") return [];
-  const codes = new Set<string>([
-    ...(turn.meta?.analysis?.flags ?? []),
-    ...(turn.meta?.media?.flags ?? []),
-  ]);
-  if (turn.meta?.analysis?.label === "thin") codes.add("thin");
-  if (turn.meta?.media?.mode === "typed") codes.add("typed_fallback");
-  return Object.keys(TURN_SIGNAL_LABEL).filter((c) => codes.has(c));
-}
+import type { QueueReason, QueueRow } from "./types";
 
 /** Where a queue reason should open the review page. */
 export function reasonLink(submissionId: string, r: QueueReason): string {
@@ -34,9 +8,43 @@ export function reasonLink(submissionId: string, r: QueueReason): string {
   return base;
 }
 
-export const SPEEDS = [1, 1.25, 1.5, 2] as const;
+export type QueueSort = "priority" | "viva_flags";
+const QUEUE_SORT_KEY = "alita.queueSort";
 
-export function savedSpeed(): number {
-  const v = Number(globalThis.localStorage?.getItem("alita.playbackRate"));
-  return (SPEEDS as readonly number[]).includes(v) ? v : 1;
+/** The faculty member's chosen queue order, kept so "next in queue" on the
+ * review page follows the same order. */
+export function savedQueueSort(): QueueSort {
+  try {
+    return globalThis.localStorage?.getItem(QUEUE_SORT_KEY) === "viva_flags"
+      ? "viva_flags"
+      : "priority";
+  } catch {
+    return "priority";
+  }
+}
+
+export function saveQueueSort(sort: QueueSort): void {
+  try {
+    globalThis.localStorage?.setItem(QUEUE_SORT_KEY, sort);
+  } catch {
+    // Storage blocked: the order still applies on this page.
+  }
+}
+
+export function queuePath(
+  assignmentId: string | null | undefined,
+  sort: QueueSort,
+): string {
+  const params = new URLSearchParams();
+  if (assignmentId) params.set("assignment_id", assignmentId);
+  if (sort === "viva_flags") params.set("sort", "viva_flags");
+  const qs = params.toString();
+  return qs ? `/review-queue?${qs}` : "/review-queue";
+}
+
+export function vivaFlagTitle(row: QueueRow): string {
+  const parts = (row.viva_flag_summary ?? []).map(
+    (s) => `${s.label}${s.count > 1 ? ` (${s.count})` : ""}`,
+  );
+  return parts.length ? parts.join(", ") : "No answer-level viva signals";
 }

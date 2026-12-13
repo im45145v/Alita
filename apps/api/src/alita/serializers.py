@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from alita import services
+from alita import services, viva_review
 from alita.models import (
     Assignment,
     Document,
@@ -212,6 +212,12 @@ def interview(db: Session, i: Interview, include_analysis: bool) -> dict[str, An
         "media": _interview_media(i.media or {}, include_analysis),
         "open_question": _open_question(i, rows),
         "turns": turns_for(rows, include_analysis),
+        # Staff only: answer-level integrity signals to jump between.
+        "review_flags": viva_review.flags_by_interview(
+            db, i.institution_id, {i.id: rows}
+        )[i.id]
+        if include_analysis
+        else None,
     }
 
 

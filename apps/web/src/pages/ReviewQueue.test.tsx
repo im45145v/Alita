@@ -87,4 +87,64 @@ describe("ReviewQueue", () => {
     expect(container.textContent).toContain("Nothing flagged");
     expect(container.textContent).not.toContain("Start reviewing");
   });
+
+  it("shows viva flag counts and can put the most flagged first", async () => {
+    localStorage.clear();
+    const flagged = {
+      ...row,
+      submission_id: "s2",
+      student: "Diya Menon",
+      reasons: [],
+      priority: 0,
+      viva_flags: 3,
+      viva_flag_summary: [
+        { code: "face_not_visible", label: "Face not visible", count: 2 },
+        { code: "typed_fallback", label: "Typed, not recorded", count: 1 },
+      ],
+    };
+    const calm = { ...row, viva_flags: 0, viva_flag_summary: [] };
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input) =>
+      respond(
+        String(input).includes("sort=viva_flags")
+          ? {
+              needs_look: [calm],
+              ready: [flagged],
+              waiting_on_student: [],
+              sort: "viva_flags",
+              order: ["s2", "s1"],
+            }
+          : {
+              needs_look: [calm],
+              ready: [flagged],
+              waiting_on_student: [],
+              order: ["s1", "s2"],
+            },
+      ),
+    );
+    await act(async () => root.render(<ReviewQueue />));
+    const badges = () =>
+      [...container.querySelectorAll('[data-testid="viva-flags"]')].map(
+        (b) => b.textContent,
+      );
+    expect(badges()).toEqual(["No viva flags", "3 viva flags"]);
+    expect(
+      container
+        .querySelectorAll('[data-testid="viva-flags"]')[1]
+        .getAttribute("title"),
+    ).toBe("Face not visible (2), Typed, not recorded");
+
+    const select = container.querySelector("select#queue-sort")!;
+    await act(async () => {
+      (select as HTMLSelectElement).value = "viva_flags";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(String(fetch.mock.calls.at(-1)?.[0])).toContain("sort=viva_flags");
+    expect(localStorage.getItem("alita.queueSort")).toBe("viva_flags");
+    expect(container.textContent).toContain("Most viva flags first · 2");
+    const students = [
+      ...container.querySelectorAll('[data-testid="queue-row"] strong'),
+    ].map((s) => s.textContent);
+    expect(students).toEqual(["Diya Menon", "Aarav Sharma"]);
+    localStorage.clear();
+  });
 });

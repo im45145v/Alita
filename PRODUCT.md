@@ -181,8 +181,11 @@ rate, and student dispute rate.
    deciding.)
 3. **Video viva at scale:** (Done: an optional background worker on a
    PostgreSQL job queue transcribes and checks answers outside the upload
-   request, with retries, ADR 0005.) Next: a faculty "review queue" with 2x
-   playback and jump-to-flag, recording retention policies, a multilingual
+   request, with retries, ADR 0005. A faculty review queue with viva flag
+   counts and a "most viva flags first" order, and a review panel with 1x to
+   2x playback, keyboard shortcuts and jump-to-flag, to the moment in the clip
+   where the signal has one.) Next: time offsets for more signals (no speech
+   and still picture), recording retention policies, a multilingual
    Whisper model, an ID-photo check at viva start (consented), and a live
    escalation slot for high-risk cases. A live AI examiner call (LiveKit,
    self-hosted) only if pilots ask for it.
