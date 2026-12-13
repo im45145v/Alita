@@ -31,7 +31,6 @@ from alita.models import (
     Assignment,
     BlindMark,
     CalibrationItem,
-    CriterionRecommendation,
     EvaluationRun,
     InterviewTurn,
     RubricCriterion,
@@ -116,20 +115,6 @@ def _my_marks(
     ):
         out.setdefault(mark.calibration_item_id, {})[mark.criterion_id] = mark
     return out
-
-
-def _latest_run(
-    db: DbSession, institution_id: uuid.UUID, submission_id: uuid.UUID
-) -> EvaluationRun | None:
-    return db.scalar(
-        select(EvaluationRun)
-        .where(
-            EvaluationRun.institution_id == institution_id,
-            EvaluationRun.submission_id == submission_id,
-        )
-        .order_by(EvaluationRun.created_at.desc(), EvaluationRun.id.desc())
-        .limit(1)
-    )
 
 
 def _with_runs(
@@ -345,7 +330,7 @@ def blind_item(
     analysis and summary."""
     iid = principal.institution_id
     item, assignment = _load_item(db, principal, item_id)
-    run = _latest_run(db, iid, item.submission_id)
+    run = calibration.latest_run(db, iid, item.submission_id)
     if run is None:  # every item was added with a run; runs are kept
         raise not_found()
     version = db.get(SubmissionVersion, run.submission_version_id)
@@ -438,25 +423,11 @@ def record_blind_marks(
     item, _ = _load_item(db, principal, item_id)
     if item.submission_id in calibration.not_blind_for(db, iid, principal.user_id):
         raise HTTPException(status.HTTP_409_CONFLICT, NOT_BLIND)
-    run = _latest_run(db, iid, item.submission_id)
+    run = calibration.latest_run(db, iid, item.submission_id)
     if run is None:
         raise not_found()
     # Only criteria the AI marked in this run can be compared with it.
-    criteria = {
-        c.id: c
-        for c in db.scalars(
-            select(RubricCriterion)
-            .join(
-                CriterionRecommendation,
-                (CriterionRecommendation.criterion_id == RubricCriterion.id)
-                & (CriterionRecommendation.institution_id == iid),
-            )
-            .where(
-                RubricCriterion.institution_id == iid,
-                CriterionRecommendation.evaluation_run_id == run.id,
-            )
-        )
-    }
+    criteria = calibration.blind_criteria(db, iid, run.id)
     if len({m.criterion_id for m in body.marks}) != len(body.marks):
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "Each criterion can be marked once"

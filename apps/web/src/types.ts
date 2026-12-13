@@ -420,6 +420,11 @@ export interface RosterRow {
 
 export interface Analytics {
   evaluated: number;
+  /** True while the viewer still has calibration items to mark blind here:
+   * the AI's averages and score distribution are left out. */
+  ai_withheld: boolean;
+  ai_withheld_reason: string | null;
+  to_mark: number;
   avg_ai_percent: number | null;
   avg_final_percent: number | null;
   criteria: { name: string; avg_percent: number | null; n: number }[];

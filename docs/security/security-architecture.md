@@ -466,12 +466,18 @@ calibration set (written once to the audit log as `calibration.ai_marks_seen`),
 get 409 when they try to mark it blind. Screens that would otherwise show
 the AI's marks to someone who can still mark an item blind hold them back:
 the review queue and assessment roster send no AI total for it, and the blind
-agreement figures and blind CSV (AI marks beside colleagues' blind marks) are
-withheld until the caller's own blind marks are in, whatever their role;
-seeing them then records `calibration.ai_marks_seen`, making those marks
-final. The limits: a review-page view from before the submission joined the
-set is not known, and cohort analytics still show average AI marks per
-criterion. Calibration and blind-mark actions are
+agreement figures and blind CSV (AI marks beside colleagues' blind marks) and
+the AI-derived cohort analytics (average AI mark, per-criterion AI averages
+and the AI score distribution, on the assessment's Analytics tab and the admin
+overview) are withheld until the caller's own blind marks are in for that
+assessment, whatever their role (an item counts only once every criterion
+the AI marked in its latest run has their blind mark, so a partial mark is
+not made final); seeing them then records
+`calibration.ai_marks_seen`, making those marks final. Faculty decision
+figures (override rate, released results) and integrity counts stay. The
+limits: a review-page view from before the submission joined the set is not
+known, and the main agreement report's figures (AI minus faculty
+differences on decided work) are not withheld. Calibration and blind-mark actions are
 audited (`calibration.items_added`, `calibration.blind_marked`,
 `analytics.blind_agreement_exported`, the last two without the marks).
 

@@ -378,17 +378,43 @@ def assignment_submissions(
     return rows
 
 
+AI_WITHHELD = (
+    "The AI's average marks and score distribution are hidden while you still "
+    "have calibration items to mark blind in this view, so they cannot anchor "
+    "your blind marks. They show once your blind marks are in, and "
+    "seeing them then makes those blind marks final."
+)
+
+
 @router.get("/assignments/{assignment_id}/analytics")
 def assignment_analytics(
-    assignment_id: uuid.UUID, principal: CurrentPrincipal, db: DbSession
+    assignment_id: uuid.UUID,
+    request: Request,
+    principal: CurrentPrincipal,
+    db: DbSession,
 ) -> dict[str, Any]:
     assignment, viewer = services.load_assignment(db, principal, assignment_id)
     if viewer == "student":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Not permitted")
+    gate = calibration.blind_gate(db, principal, [assignment.id])
+    if gate.to_mark:
+        return cohort_analytics(db, [assignment], to_mark=gate.to_mark)
+    if calibration.note_seen(
+        db, principal, gate.markable, getattr(request.state, "request_id", None)
+    ):
+        db.commit()
     return cohort_analytics(db, [assignment])
 
 
-def cohort_analytics(db: DbSession, assignments: list[Assignment]) -> dict[str, Any]:
+def cohort_analytics(
+    db: DbSession, assignments: list[Assignment], *, to_mark: int = 0
+) -> dict[str, Any]:
+    """Cohort figures for these assessments. ``to_mark`` > 0 means the
+    viewer still has that many calibration items to mark blind here (see
+    ``calibration.BlindGate``): figures built from the AI's marks (average
+    AI mark, per-criterion averages, the score distribution) are left out.
+    Faculty decision figures, released results and integrity counts stay."""
+    withheld = to_mark > 0
     per_criterion: dict[str, list[float]] = defaultdict(list)
     risks: Counter[str] = Counter()
     flags: Counter[str] = Counter()
@@ -409,10 +435,11 @@ def cohort_analytics(db: DbSession, assignments: list[Assignment]) -> dict[str, 
                 flags[f["code"]] += 1
             if run.max_total:
                 totals.append(100 * run.total_recommended / run.max_total)
-            for view in serializers.run(db, run)["recommendations"]:
-                per_criterion[view["criterion_name"]].append(
-                    100 * view["recommended_marks"] / view["max_marks"]
-                )
+            if not withheld:
+                for view in serializers.run(db, run)["recommendations"]:
+                    per_criterion[view["criterion_name"]].append(
+                        100 * view["recommended_marks"] / view["max_marks"]
+                    )
             for decision in services.latest_decisions(db, sub.id).values():
                 decisions_total += 1
                 if abs(decision.final_marks - decision.ai_marks) > 1e-9:
@@ -427,7 +454,10 @@ def cohort_analytics(db: DbSession, assignments: list[Assignment]) -> dict[str, 
 
     return {
         "evaluated": len(totals),
-        "avg_ai_percent": avg(totals),
+        "ai_withheld": withheld,
+        "ai_withheld_reason": AI_WITHHELD if withheld else None,
+        "to_mark": to_mark,
+        "avg_ai_percent": None if withheld else avg(totals),
         "avg_final_percent": avg(finals),
         "criteria": [
             {"name": name, "avg_percent": avg(values), "n": len(values)}
@@ -439,7 +469,7 @@ def cohort_analytics(db: DbSession, assignments: list[Assignment]) -> dict[str, 
         if decisions_total
         else None,
         "grades": dict(grades),
-        "distribution": _histogram(totals),
+        "distribution": [] if withheld else _histogram(totals),
     }
 
 
