@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import "./App.css";
 import { api, ApiError } from "./api";
 import { Loading } from "./components/ui";
+import AdminAol from "./pages/AdminAol";
 import AdminAudit from "./pages/AdminAudit";
+import AdminLearningGoals from "./pages/AdminLearningGoals";
 import AdminOverview from "./pages/AdminOverview";
 import AdminRoster from "./pages/AdminRoster";
 import AiAgreement from "./pages/AiAgreement";
@@ -36,10 +38,22 @@ function navFor(me: Me): NavItem[] {
   }
   if (me.permissions.includes("analytics.institution")) {
     items.push({ label: "Institution overview", path: "/", icon: "◔" });
+    items.push({
+      label: "Assurance of learning",
+      path: "/admin/aol",
+      icon: "◎",
+    });
     items.push({ label: "Audit trail", path: "/admin/audit", icon: "≣" });
   }
   if (me.permissions.includes("analytics.course")) {
     items.push({ label: "AI agreement", path: "/agreement", icon: "≈" });
+  }
+  if (me.permissions.includes("learning_goals.manage")) {
+    items.push({
+      label: "Learning goals",
+      path: "/admin/learning-goals",
+      icon: "◇",
+    });
   }
   if (me.permissions.includes("members.manage")) {
     items.push({ label: "Import roster", path: "/admin/roster", icon: "⇪" });
@@ -60,6 +74,15 @@ function Page({ me, route }: { me: Me; route: string }) {
   if (route === "/admin/audit" && isAdmin) return <AdminAudit />;
   if (path === "/agreement" && me.permissions.includes("analytics.course"))
     return <AiAgreement />;
+  if (route === "/admin/aol" && isAdmin)
+    return (
+      <AdminAol canManage={me.permissions.includes("learning_goals.manage")} />
+    );
+  if (
+    route === "/admin/learning-goals" &&
+    me.permissions.includes("learning_goals.manage")
+  )
+    return <AdminLearningGoals />;
   if (route === "/admin/roster" && me.permissions.includes("members.manage"))
     return <AdminRoster />;
   if ((params = match("/assignments/:id", route)))

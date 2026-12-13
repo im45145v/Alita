@@ -45,6 +45,18 @@ export function RubricView({ rubric }: { rubric: Rubric }) {
             </span>
             <strong>{c.max_marks}</strong>
           </summary>
+          {c.learning_goals && c.learning_goals.length > 0 && (
+            <p className="flag-chips" aria-label="Learning goals">
+              {c.learning_goals.map((g) => (
+                <span key={g.id} title={g.title}>
+                  <Badge tone="info">{g.code}</Badge>
+                </span>
+              ))}
+              <small className="muted">
+                Programme learning goals this criterion evidences
+              </small>
+            </p>
+          )}
           <p>{c.description}</p>
           {Object.keys(c.descriptors).length > 0 && (
             <dl className="descriptors">

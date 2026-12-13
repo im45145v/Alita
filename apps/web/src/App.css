@@ -1788,3 +1788,27 @@ textarea:disabled {
   display: grid;
   gap: 6px;
 }
+/* ---------- assurance of learning ---------- */
+.aol-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin: 8px 0 14px;
+}
+.aol-controls .alert {
+  flex-basis: 100%;
+}
+.aol-assignment {
+  margin-top: 18px;
+}
+.aol-assignment h4 {
+  margin: 0 0 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.aol-goal {
+  font-size: 12.5px;
+}

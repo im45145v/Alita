@@ -373,6 +373,26 @@ authorization evidence from request bodies.
 - AI recommendations are immutable per evaluation run. Human changes are
   separate records with actor, reason, timestamp, and original value.
 
+## Assurance of learning (built)
+
+- `learning_goals`: institution-scoped programme goals (`code` unique per
+  institution, `title`, `description`, `active`). Goals are retired, not
+  deleted, so past mappings keep their meaning.
+- `criterion_learning_goals`: maps one `rubric_criteria` row to one goal, with
+  composite tenant keys to both (listed in `TENANT_REFERENCES`). It is
+  reporting metadata kept outside the rubric: mapping or unmapping never
+  edits a criterion row, so a published version and its `content_hash` stay
+  exactly as they were, and results already released can be reported against
+  goals mapped later. When faculty save a new rubric version, mappings are
+  copied to criteria whose key and name are unchanged; a renamed criterion
+  starts unmapped.
+- The report reads only `results` (a row exists only after release), never AI
+  recommendations or unreleased decisions. Each result breakdown line now
+  carries `criterion_id`; older lines are matched by criterion name within the
+  result's rubric version. Thresholds live in
+  `institutions.configuration.aol` (`meets_at`, `exceeds_at`; defaults 60 and
+  80).
+
 ## Tenant isolation and RLS
 
 Proposed shared-database controls:

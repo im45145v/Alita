@@ -124,6 +124,23 @@ Failure codes: `expired`, `cancelled`, `not_on_roster`, `email_unverified`,
 them yet. `GET /api/v1/admin/members` now also returns `sso` (true once the
 person has signed in with their institution).
 
+### Built: learning goals and assurance of learning
+
+| Method and path                                            | Permission                                        | Purpose                                                                                                                                                    |
+| ---------------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/learning-goals`                               | any member                                        | Active goals. Managers also get retired goals and `mapped_criteria` counts.                                                                                |
+| `POST /api/v1/admin/learning-goals`                        | `learning_goals.manage`                           | Body `{code, title, description}`. 409 if the code is taken in the institution.                                                                            |
+| `PATCH /api/v1/admin/learning-goals/{id}`                  | `learning_goals.manage`                           | Change code, title, description or `active` (retire instead of delete).                                                                                    |
+| `GET /api/v1/admin/learning-goals/mapping`                 | `learning_goals.manage`                           | Every assessment's rubric versions and criteria with their `goal_ids`.                                                                                     |
+| `PUT /api/v1/admin/criteria/{criterion_id}/learning-goals` | `learning_goals.manage`                           | Body `{goal_ids}` replaces the mapping. 404 for another institution's criterion, 422 for an unknown or newly mapped retired goal. The rubric is untouched. |
+| `GET` / `PUT /api/v1/admin/aol/settings`                   | `analytics.institution` / `learning_goals.manage` | Thresholds `{meets_at, exceeds_at}` in percent of maximum marks; stored in `institutions.configuration.aol`.                                               |
+| `GET /api/v1/admin/aol/report`                             | `analytics.institution`                           | Per goal: `overall` and per-course rows (`students_assessed`, `mean_percent`, counts and shares below, meets, exceeds). Released results only.             |
+| `GET /api/v1/admin/aol/report.csv`                         | `analytics.institution`                           | Same numbers as CSV, no student names or ids, text cells defused against spreadsheet formulas. Audited as `aol.report_exported`.                           |
+
+A student's attainment on a goal in a course is the sum of their released
+marks on every criterion mapped to the goal divided by the sum of those
+criteria's maximum marks. The overall row does the same across courses.
+
 ## Errors
 
 Use RFC 9457-style `application/problem+json` with a stable ALITA error code:

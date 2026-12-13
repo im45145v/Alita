@@ -19,7 +19,9 @@ dissertations. Three things go wrong:
    trace to evidence.
 3. **Programme offices have no visibility.** Accreditation (AACSB / EQUIS / NBA)
    asks for assurance-of-learning evidence, which is usually assembled by hand
-   from spreadsheets.
+   from spreadsheets. (Started: admins map rubric criteria to programme
+   learning goals and get attainment per goal, course and term from released
+   results, with a CSV for the accreditation file.)
 
 ## Ideal customer profile (ICP)
 
@@ -89,7 +91,7 @@ recorded video viva** (device check, consent, self-view, recording indicator,
 time cap, local speech-to-text and examiner voice, re-record prompt on
 silence, labelled typed fallback), faculty playback beside transcript and
 evidence, measured integrity signals, server-side anti-cheat checks (per-question spoken check code, question-window timing, container probe, replay and copy detection, optional video-only mode; see `docs/security/cheat-threat-model.md`), faculty override and release, student
-result view, admin analytics and audit trail, demo seed, and API, video viva,
+result view, admin analytics and audit trail, assurance-of-learning evidence (learning goals mapped to rubric criteria, attainment per goal, course and term from released results, CSV export), demo seed, and API, video viva,
 isolation, engine and real-browser happy-path tests.
 
 **Deliberately deferred:** a live two-way video call with an AI examiner
