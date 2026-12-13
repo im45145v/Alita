@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from alita import audit
@@ -28,12 +28,14 @@ from alita.extraction import (
 )
 from alita.models import (
     Assignment,
+    CriterionLearningGoal,
     CriterionRecommendation,
     Document,
     DocumentChunk,
     EvaluationRun,
     Interview,
     InterviewTurn,
+    LearningGoal,
     OrgUnit,
     Result,
     RubricCriterion,
@@ -168,9 +170,25 @@ def write_rubric(
     template_code: str | None,
 ) -> RubricVersion:
     current = latest_rubric(db, assignment.id)
+    # Learning-goal mappings follow a criterion into the new draft when its
+    # key and name are unchanged (reporting metadata, never part of the hash).
+    carried = goal_mappings_by_criterion(db, current) if current else {}
     if current is not None and current.status == "draft":
         rubric = current
-        for old in rubric_criteria(db, rubric.id):
+        old_criteria = rubric_criteria(db, rubric.id)
+        # Delete the draft's mappings first: on PostgreSQL the composite
+        # tenant key (no ON DELETE action) refuses the criterion delete
+        # before the single-column key's cascade can remove them.
+        if old_criteria:
+            db.execute(
+                delete(CriterionLearningGoal).where(
+                    CriterionLearningGoal.institution_id == principal.institution_id,
+                    CriterionLearningGoal.criterion_id.in_(
+                        [c.id for c in old_criteria]
+                    ),
+                )
+            )
+        for old in old_criteria:
             db.delete(old)
         db.flush()
         rubric.template_code = template_code or rubric.template_code
@@ -186,23 +204,77 @@ def write_rubric(
         )
         db.add(rubric)
         db.flush()
+    created: list[RubricCriterion] = []
     for ordinal, c in enumerate(criteria):
-        db.add(
-            RubricCriterion(
-                institution_id=principal.institution_id,
-                rubric_version_id=rubric.id,
-                ordinal=ordinal,
-                key=str(c.get("key") or f"custom_{ordinal + 1}")[:60],
-                name=str(c["name"])[:200],
-                description=str(c.get("description", "")),
-                max_marks=float(c["max_marks"]),
-                evidence_source=str(c.get("evidence_source", "document")),
-                descriptors=dict(c.get("descriptors") or {}),
-                signals=list(c.get("signals") or []),
-            )
+        row = RubricCriterion(
+            id=uuid.uuid4(),
+            institution_id=principal.institution_id,
+            rubric_version_id=rubric.id,
+            ordinal=ordinal,
+            key=str(c.get("key") or f"custom_{ordinal + 1}")[:60],
+            name=str(c["name"])[:200],
+            description=str(c.get("description", "")),
+            max_marks=float(c["max_marks"]),
+            evidence_source=str(c.get("evidence_source", "document")),
+            descriptors=dict(c.get("descriptors") or {}),
+            signals=list(c.get("signals") or []),
         )
+        db.add(row)
+        created.append(row)
+    db.flush()
+    for row in created:
+        for goal_id in carried.get((row.key, row.name), ()):
+            db.add(
+                CriterionLearningGoal(
+                    institution_id=principal.institution_id,
+                    criterion_id=row.id,
+                    goal_id=goal_id,
+                    created_by=principal.user_id,
+                )
+            )
     db.flush()
     return rubric
+
+
+def goals_for_criteria(
+    db: Session, criterion_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[dict[str, str]]]:
+    """Active learning goals mapped to each criterion, for display."""
+    if not criterion_ids:
+        return {}
+    rows = db.execute(
+        select(CriterionLearningGoal.criterion_id, LearningGoal)
+        .join(LearningGoal, LearningGoal.id == CriterionLearningGoal.goal_id)
+        .where(
+            CriterionLearningGoal.criterion_id.in_(criterion_ids),
+            LearningGoal.active.is_(True),
+        )
+        .order_by(LearningGoal.code)
+    ).all()
+    out: dict[uuid.UUID, list[dict[str, str]]] = {}
+    for criterion_id, goal in rows:
+        out.setdefault(criterion_id, []).append(
+            {"id": str(goal.id), "code": goal.code, "title": goal.title}
+        )
+    return out
+
+
+def goal_mappings_by_criterion(
+    db: Session, rubric: RubricVersion
+) -> dict[tuple[str, str], list[uuid.UUID]]:
+    """Learning goals mapped to each criterion of a rubric, by (key, name)."""
+    rows = db.execute(
+        select(RubricCriterion.key, RubricCriterion.name, CriterionLearningGoal.goal_id)
+        .join(
+            CriterionLearningGoal,
+            CriterionLearningGoal.criterion_id == RubricCriterion.id,
+        )
+        .where(RubricCriterion.rubric_version_id == rubric.id)
+    ).all()
+    mapped: dict[tuple[str, str], list[uuid.UUID]] = {}
+    for key, name, goal_id in rows:
+        mapped.setdefault((key, name), []).append(goal_id)
+    return mapped
 
 
 def publish_rubric(db: Session, rubric: RubricVersion) -> None:

@@ -62,6 +62,7 @@ def rubric(db: Session, version: RubricVersion | None) -> dict[str, Any] | None:
     if version is None:
         return None
     criteria = services.rubric_criteria(db, version.id)
+    goals = services.goals_for_criteria(db, [c.id for c in criteria])
     return {
         "id": str(version.id),
         "version": version.version,
@@ -70,7 +71,9 @@ def rubric(db: Session, version: RubricVersion | None) -> dict[str, Any] | None:
         "content_hash": version.content_hash,
         "published_at": iso(version.published_at),
         "total_marks": sum(c.max_marks for c in criteria),
-        "criteria": [criterion(c) for c in criteria],
+        "criteria": [
+            {**criterion(c), "learning_goals": goals.get(c.id, [])} for c in criteria
+        ],
     }
 
 

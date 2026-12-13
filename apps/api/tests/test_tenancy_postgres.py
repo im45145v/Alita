@@ -87,3 +87,73 @@ def test_migration_refuses_existing_cross_tenant_rows_then_enforces_keys(
         ).scalar_one()
         trans.rollback()
     assert orphaned == 2
+
+
+def test_redrafting_a_rubric_with_learning_goal_mappings(
+    pg: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Saving a draft rubric again deletes its old criteria. On PostgreSQL the
+    composite tenant key on criterion_learning_goals has no ON DELETE action
+    and refuses that delete, so the service removes the mappings first."""
+    _alembic("upgrade", "head", monkeypatch)
+    import uuid
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from alita import services
+    from alita.deps import Principal
+    from alita.models import (
+        Assignment,
+        CriterionLearningGoal,
+        Institution,
+        LearningGoal,
+        User,
+    )
+    from alita.permissions import permissions_for
+
+    with Session(pg) as db:
+        user = db.scalars(select(User).where(User.email == "ananya.rao@dim.edu")).one()
+        assignment = db.scalars(
+            select(Assignment).where(Assignment.title.startswith("Term Project"))
+        ).one()
+        institution = db.get(Institution, assignment.institution_id)
+        assert institution is not None
+        principal = Principal(
+            user=user,
+            institution=institution,
+            roles=("faculty",),
+            permissions=permissions_for(["faculty"]),
+            session_id=uuid.uuid4(),
+        )
+        published = services.latest_rubric(db, assignment.id)
+        assert published is not None
+        criteria = services.rubric_criteria(db, published.id)
+        goal = LearningGoal(
+            institution_id=institution.id, code="LG2", title="Analytical thinking"
+        )
+        db.add(goal)
+        db.flush()
+        db.add(
+            CriterionLearningGoal(
+                institution_id=institution.id,
+                criterion_id=criteria[0].id,
+                goal_id=goal.id,
+            )
+        )
+        db.flush()
+        payload = [
+            {"key": c.key, "name": c.name, "max_marks": c.max_marks} for c in criteria
+        ]
+        draft = services.write_rubric(db, principal, assignment, payload, None)
+        # The draft's carried mapping is deleted with its criteria on re-save,
+        # then carried again.
+        again = services.write_rubric(db, principal, assignment, payload, None)
+        assert again.id == draft.id
+        carried = db.scalars(
+            select(CriterionLearningGoal.criterion_id).where(
+                CriterionLearningGoal.goal_id == goal.id
+            )
+        ).all()
+        assert len(carried) == 2
+        db.rollback()

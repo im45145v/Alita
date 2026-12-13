@@ -16,6 +16,7 @@ from alita.routers.admin import router as admin_router
 from alita.routers.analytics import router as analytics_router
 from alita.routers.assignments import router as assignments_router
 from alita.routers.auth import router as auth_router
+from alita.routers.learning_goals import router as learning_goals_router
 from alita.routers.review import router as review_router
 from alita.routers.sso import router as sso_router
 from alita.routers.submissions import router as submissions_router
@@ -40,6 +41,7 @@ app.include_router(admin_router)
 app.include_router(analytics_router)
 app.include_router(viva_media_router)
 app.include_router(review_router)
+app.include_router(learning_goals_router)
 
 
 @app.get("/api/v1/meta", tags=["meta"])

@@ -295,6 +295,7 @@ def release(
         final = decision.final_marks if decision else rec["recommended_marks"]
         breakdown.append(
             {
+                "criterion_id": rec["criterion_id"],
                 "criterion": rec["criterion_name"],
                 "marks": final,
                 "max_marks": rec["max_marks"],

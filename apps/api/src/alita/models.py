@@ -326,6 +326,51 @@ class RubricCriterion(Base):
 
 
 # ---------------------------------------------------------------------------
+# Assurance of learning: programme learning goals and criterion mappings
+
+
+class LearningGoal(Base):
+    """A programme learning goal or objective (for example "LG2 Analytical
+    thinking") that accreditation evidence is reported against."""
+
+    __tablename__ = "learning_goals"
+    __table_args__ = (UniqueConstraint("institution_id", "code"),)
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    code: Mapped[str] = mapped_column(String(20))
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class CriterionLearningGoal(Base):
+    """Maps one rubric criterion (of one rubric version) to a learning goal.
+
+    Reporting metadata kept outside the rubric: adding or removing a mapping
+    never changes a published rubric version, its criteria or content hash.
+    """
+
+    __tablename__ = "criterion_learning_goals"
+    __table_args__ = (UniqueConstraint("criterion_id", "goal_id"),)
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    criterion_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("rubric_criteria.id", ondelete="CASCADE"), index=True
+    )
+    goal_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("learning_goals.id", ondelete="CASCADE"), index=True
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = _created()
+
+
+# ---------------------------------------------------------------------------
 # Submissions & documents
 
 
@@ -585,6 +630,8 @@ TENANT_REFERENCES: tuple[tuple[str, str, str], ...] = (
     ("results", "evaluation_run_id", "evaluation_runs"),
     ("external_identities", "provider_id", "identity_providers"),
     ("oidc_login_states", "provider_id", "identity_providers"),
+    ("criterion_learning_goals", "criterion_id", "rubric_criteria"),
+    ("criterion_learning_goals", "goal_id", "learning_goals"),
 )
 
 

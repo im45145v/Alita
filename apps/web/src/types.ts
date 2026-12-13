@@ -22,6 +22,8 @@ export interface Criterion {
   max_marks: number;
   evidence_source: "document" | "viva" | "both";
   descriptors: Record<string, string>;
+  /** Programme learning goals this criterion evidences (set by admins). */
+  learning_goals?: { id: string; code: string; title: string }[];
 }
 
 export interface Rubric {

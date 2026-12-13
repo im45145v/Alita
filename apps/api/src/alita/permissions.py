@@ -10,6 +10,7 @@ class Perm(StrEnum):
     AUDIT_READ = "audit.read"
     ANALYTICS_INSTITUTION = "analytics.institution"
     ANALYTICS_COURSE = "analytics.course"
+    LEARNING_GOALS_MANAGE = "learning_goals.manage"
     ASSIGNMENT_CREATE = "assignment.create"
     ASSIGNMENT_MANAGE = "assignment.manage"
     ASSIGNMENT_VIEW_ENROLLED = "assignment.view_enrolled"
@@ -33,6 +34,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Perm]] = {
             Perm.ANALYTICS_INSTITUTION,
             Perm.ANALYTICS_COURSE,
             Perm.ASSIGNMENT_VIEW_ALL,
+            Perm.LEARNING_GOALS_MANAGE,
         }
     ),
     "faculty": frozenset(
