@@ -158,6 +158,7 @@ export interface RecordingSignals {
   peak_dbfs: number | null;
   face_checked: boolean;
   face_visible_ratio: number | null;
+  face_missing_from_s?: number | null;
   frames_sampled: number;
   multiple_faces_frames: number;
 }
@@ -281,6 +282,17 @@ export interface Interview {
     opened_at: string;
   } | null;
   turns: Turn[];
+  /** Staff only: answer-level viva signals, computed on the server. */
+  review_flags?: VivaFlag[] | null;
+}
+
+export interface VivaFlag {
+  /** The answer turn, or null for a refused clip on an unanswered question. */
+  sequence: number | null;
+  code: string;
+  label: string;
+  /** Seconds into the answer's clip the signal points at, when known. */
+  offset_s: number | null;
 }
 
 export interface ResultView {
@@ -389,11 +401,14 @@ export interface QueueRow {
   risk: string | null;
   reasons: QueueReason[];
   priority: number;
+  viva_flags?: number;
+  viva_flag_summary?: { code: string; label: string; count: number }[];
 }
 
 export interface ReviewQueue {
   needs_look: QueueRow[];
   ready: QueueRow[];
   waiting_on_student: QueueRow[];
+  sort?: "priority" | "viva_flags";
   order: string[];
 }

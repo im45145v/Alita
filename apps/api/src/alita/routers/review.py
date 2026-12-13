@@ -5,12 +5,12 @@ The queue only orders work; faculty still decide every grade.
 """
 
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 
-from alita import serializers, services
+from alita import serializers, services, viva_review
 from alita.deps import DbSession, Principal, require
 from alita.models import (
     Assignment,
@@ -79,7 +79,7 @@ def turn_codes(turn: InterviewTurn) -> set[str]:
 def _reasons(db: DbSession, sub: Submission, assignment: Assignment) -> dict[str, Any]:
     run = services.latest_run(db, sub.id)
     if run is None:
-        return {"run": None, "reasons": []}
+        return {"run": None, "reasons": [], "turns": []}
     turns: list[InterviewTurn] = []
     if run.interview_id:
         turns = [
@@ -128,7 +128,7 @@ def _reasons(db: DbSession, sub: Submission, assignment: Assignment) -> dict[str
             }
         )
     reasons.sort(key=lambda r: -SEVERITY_RANK.get(r["severity"], 0))
-    return {"run": run, "reasons": reasons}
+    return {"run": run, "reasons": reasons, "turns": turns}
 
 
 @router.get("/review-queue")
@@ -136,6 +136,7 @@ def review_queue(
     db: DbSession,
     principal: Annotated[Principal, Depends(require(Perm.SUBMISSION_REVIEW))],
     assignment_id: Annotated[uuid.UUID | None, Query()] = None,
+    sort: Annotated[Literal["priority", "viva_flags"], Query()] = "priority",
 ) -> dict[str, Any]:
     courses = services.course_ids_for(db, principal, "faculty")
     stmt = select(Assignment).where(
@@ -148,6 +149,7 @@ def review_queue(
     subs = list(
         db.scalars(
             select(Submission).where(
+                Submission.institution_id == principal.institution_id,
                 Submission.assignment_id.in_(list(assignments)),
                 Submission.status != "released",
             )
@@ -159,12 +161,25 @@ def review_queue(
             select(User).where(User.id.in_([s.student_id for s in subs]))
         )
     }
+    infos = {sub.id: _reasons(db, sub, assignments[sub.assignment_id]) for sub in subs}
+    # Answer-level viva signals (and audited refusals of replayed or
+    # pre-recorded clips), counted from stored data in one extra query.
+    flags = viva_review.flags_by_interview(
+        db,
+        principal.institution_id,
+        {
+            info["run"].interview_id: info["turns"]
+            for info in infos.values()
+            if info["run"] is not None and info["run"].interview_id
+        },
+    )
     needs_look, ready, waiting = [], [], []
     for sub in subs:
         a = assignments[sub.assignment_id]
-        info = _reasons(db, sub, a)
+        info = infos[sub.id]
         run = info["run"]
         reasons = info["reasons"]
+        viva = flags.get(run.interview_id, []) if run and run.interview_id else []
         row = {
             "submission_id": str(sub.id),
             "student": names.get(sub.student_id, "Student"),
@@ -177,6 +192,8 @@ def review_queue(
             "risk": (run.integrity or {}).get("risk") if run else None,
             "reasons": reasons,
             "priority": sum(SEVERITY_RANK.get(r["severity"], 0) for r in reasons),
+            "viva_flags": len(viva),
+            "viva_flag_summary": viva_review.summary(viva),
         }
         if sub.status in WAITING or run is None:
             waiting.append(row)
@@ -187,10 +204,19 @@ def review_queue(
     needs_look.sort(key=lambda r: (-r["priority"], r["updated_at"]))
     ready.sort(key=lambda r: r["updated_at"])
     waiting.sort(key=lambda r: r["updated_at"])
+    reviewable = needs_look + ready
+    if sort == "viva_flags":
+        # "Most flagged first": one review order across both groups, so a
+        # clip-heavy case is not hidden under "ready" by low severities.
+        # Stable sort keeps the priority order among equal counts.
+        reviewable.sort(key=lambda r: -r["viva_flags"])
+        for group in (needs_look, ready, waiting):
+            group.sort(key=lambda r: -r["viva_flags"])
     return {
         "needs_look": needs_look,
         "ready": ready,
         "waiting_on_student": waiting,
+        "sort": sort,
         # Review order for "next in queue": flagged first, then clean ones.
-        "order": [r["submission_id"] for r in needs_look + ready],
+        "order": [r["submission_id"] for r in reviewable],
     }

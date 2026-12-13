@@ -118,6 +118,7 @@ def _faces(path: Path, out: dict[str, Any]) -> None:
     import numpy as np
 
     sampled = with_face = multi = 0
+    presence: list[tuple[float, bool]] = []
     next_t = 0.0
     prev: Any = None
     changes: list[float] = []
@@ -143,6 +144,7 @@ def _faces(path: Path, out: dict[str, Any]) -> None:
                 gray, scaleFactor=1.1, minNeighbors=6, minSize=(48, 48)
             )
             sampled += 1
+            presence.append((t, len(faces) >= 1))
             if len(faces) >= 1:
                 with_face += 1
             if len(faces) >= 2:
@@ -154,9 +156,28 @@ def _faces(path: Path, out: dict[str, Any]) -> None:
         out["frames_sampled"] = sampled
         out["face_visible_ratio"] = round(with_face / sampled, 2)
         out["multiple_faces_frames"] = multi
+        out["face_missing_from_s"] = longest_absence_start(presence)
     if len(changes) >= 2:
         out["motion_checked"] = True
         out["median_frame_change"] = round(float(np.median(changes)), 3)
+
+
+def longest_absence_start(presence: list[tuple[float, bool]]) -> float | None:
+    """Start time of the longest run of sampled frames with no face, so a
+    reviewer can jump to it. None when a face was found in every sample."""
+    best_start: float | None = None
+    best_len = run_len = 0
+    run_start = 0.0
+    for t, seen in presence:
+        if seen:
+            run_len = 0
+            continue
+        if run_len == 0:
+            run_start = t
+        run_len += 1
+        if run_len > best_len:
+            best_len, best_start = run_len, run_start
+    return round(best_start, 2) if best_start is not None else None
 
 
 def media_flags(

@@ -86,7 +86,12 @@ def _reject(
     code: int,
     reason: str,
     message: str,
+    question_sequence: int | None = None,
 ) -> HTTPException:
+    details: dict[str, Any] = {"reason": reason}
+    if question_sequence is not None:
+        # Lets the faculty review tie a refused clip to its question.
+        details["question_sequence"] = question_sequence
     audit.record(
         db,
         institution_id=principal.institution_id,
@@ -95,7 +100,7 @@ def _reject(
         target_type="interview",
         target_id=interview.id,
         request_id=_rid(request),
-        details={"reason": reason},
+        details=details,
     )
     db.commit()
     return HTTPException(code, message)
@@ -213,6 +218,7 @@ async def video_answer(
             422,
             "duplicate_recording",
             "This exact recording was already submitted. Record a new answer.",
+            question.sequence,
         )
     store = get_store()
     key = store.put(interview.institution_id, data, SUFFIX.get(content_type, ".webm"))
@@ -224,7 +230,14 @@ async def video_answer(
     except ProbeError as exc:
         store.delete(key)
         raise _reject(
-            db, principal, interview, request, 415, "probe_failed", str(exc)
+            db,
+            principal,
+            interview,
+            request,
+            415,
+            "probe_failed",
+            str(exc),
+            question.sequence,
         ) from exc
     duration = probed.duration_s
     opened_at = aware(question.created_at)
@@ -240,6 +253,7 @@ async def video_answer(
                 422,
                 "too_short",
                 "Recording is shorter than one second; record your answer again.",
+                question.sequence,
             )
         if duration > settings.max_answer_seconds + 5:
             store.delete(key)
@@ -251,6 +265,7 @@ async def video_answer(
                 422,
                 "too_long",
                 f"Answers are limited to {settings.max_answer_seconds} seconds.",
+                question.sequence,
             )
         if duration > elapsed + CLOCK_TOLERANCE_SECONDS:
             # Physically impossible for a recording made after the question
@@ -265,6 +280,7 @@ async def video_answer(
                 "longer_than_window",
                 "This recording is longer than the time since the question was "
                 "shown. Record your answer live in the viva.",
+                question.sequence,
             )
     pending: dict[str, Any] = {
         "interview_id": str(interview.id),

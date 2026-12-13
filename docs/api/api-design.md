@@ -161,6 +161,27 @@ A student's attainment on a goal in a course is the sum of their released
 marks on every criterion mapped to the goal divided by the sum of those
 criteria's maximum marks. The overall row does the same across courses.
 
+### Built: faculty viva review
+
+| Method and path                                     | Permission                    | Purpose                                                                                                                                                                                                                                 |
+| --------------------------------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/review-queue`                          | `submission.review`           | Optional `assignment_id` and `sort` (`priority`, the default, or `viva_flags`). Each row now has `viva_flags` (count) and `viva_flag_summary` (`[{code, label, count}]`). With `sort=viva_flags`, `order` lists the most flagged first. |
+| `GET /api/v1/submissions/{id}`                      | owner student, course faculty | Staff responses add `interview.review_flags`: `[{sequence, code, label, offset_s}]`, one per answer-level viva signal, in answer order. `null` for the student. `offset_s` is seconds into the clip when the signal points at a moment. |
+| `GET /api/v1/interviews/{id}/turns/{seq}/recording` | owner student, course faculty | Unchanged: the only way to fetch a clip. A faculty request from the start of the file is audited as `recording.viewed`; seeks (later byte ranges) are not.                                                                              |
+
+Viva flags are counted from stored data only, tenant and course scoped like the
+rest of the queue: each answer's media and analysis flags (no speech, face not
+visible, no video track, picture barely changes, check code not heard, read
+from report, long gap before answering, typed instead of recorded, transcript
+from the browser) and audited upload refusals that point at a replayed clip
+(`duplicate_recording`) or a pre-recorded one (`longer_than_window`). A refusal
+is tied to the answer of the question it was uploaded for
+(`interview.recording_rejected` now records `question_sequence`; older rows use
+the question open at the time). Thin or ungrounded answers are content notes,
+not viva flags. Offsets exist for "check code not heard" (start of the clip) and
+"face not visible" (start of the longest stretch without a face, for clips
+analysed from this release on).
+
 ## Errors
 
 Use RFC 9457-style `application/problem+json` with a stable ALITA error code:

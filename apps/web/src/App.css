@@ -1753,6 +1753,85 @@ textarea:disabled {
   border-color: var(--accent, #4f46e5);
   color: #fff;
 }
+/* viva review panel */
+.flag-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.flag-chip-static {
+  cursor: default;
+  border-style: dashed;
+}
+.flag-chips {
+  margin: 6px 0;
+}
+.review-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.shortcut-hint {
+  font-size: 11.5px;
+}
+.viva-item {
+  margin-bottom: 14px;
+}
+.viva-item.current .turn-student {
+  outline: 2px solid #f5c26b;
+  background: #fff8e8;
+}
+.answer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+  align-items: start;
+  margin: 6px 0;
+}
+.answer-clip video {
+  width: 100%;
+  border-radius: 10px;
+  background: #0b1220;
+  aspect-ratio: 4 / 3;
+}
+.answer-transcript p {
+  margin: 4px 0;
+  white-space: pre-wrap;
+}
+.answer-transcript .segments {
+  max-height: 320px;
+  overflow: auto;
+}
+.segment.active {
+  background: #fff1cc;
+  font-weight: 600;
+}
+.clip-note {
+  border: 1px dashed var(--line, #d1d5db);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--ink-2, #374151);
+  background: #fafbfc;
+}
+.clip-note-failed {
+  border-color: #f5c26b;
+  background: #fff8eb;
+}
+.viva-flag-count {
+  font-variant-numeric: tabular-nums;
+}
+.queue-sort {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
 .next-steps {
   margin: 8px 0 0;
   padding-left: 20px;

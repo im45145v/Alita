@@ -14,13 +14,9 @@ import {
 } from "../components/ui";
 import { bytes, formatDate, pct } from "../format";
 import { useApi } from "../hooks";
-import {
-  SPEEDS,
-  TURN_SIGNAL_LABEL,
-  savedSpeed,
-  turnSignals,
-} from "../reviewSignals";
-import type { Evidence, ReviewQueue, SubmissionDetail, Turn } from "../types";
+import VivaReviewPanel from "../components/VivaReviewPanel";
+import { queuePath, savedQueueSort } from "../reviewSignals";
+import type { Evidence, ReviewQueue, SubmissionDetail } from "../types";
 
 type Final = { marks: number; reason: string };
 
@@ -63,191 +59,6 @@ function EvidenceItem({
   );
 }
 
-const MEDIA_FLAG_LABEL: Record<string, string> = {
-  no_speech_detected: "no speech detected",
-  face_not_visible: "face not visible",
-  no_video_track: "no video track",
-  typed_fallback: "typed, not recorded",
-  video_static: "picture barely changes (still image?)",
-  check_code_not_heard: "check code not heard",
-  long_delay_before_answer: "long gap before answering",
-  transcript_from_browser: "transcript from student's browser",
-};
-
-function secs(n: number): string {
-  const s = Math.max(0, Math.floor(n));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-
-function Playback({
-  turn,
-  rate = 1,
-  focus = false,
-}: {
-  turn: Turn;
-  rate?: number;
-  focus?: boolean;
-}) {
-  const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    if (ref.current) ref.current.playbackRate = rate;
-  }, [rate]);
-  useEffect(() => {
-    const v = ref.current;
-    if (!focus || !v) return;
-    v.currentTime = 0;
-    void v.play()?.catch(() => undefined);
-  }, [focus]);
-  const m = turn.meta?.media;
-  const url = turn.media?.recording_url;
-  const sig = m?.signals;
-  const segs = m?.stt?.segments ?? [];
-  return (
-    <div className="playback">
-      {url && (
-        <video
-          ref={ref}
-          controls
-          preload="metadata"
-          src={url}
-          onLoadedMetadata={(e) => {
-            e.currentTarget.playbackRate = rate;
-          }}
-          data-testid={`recording-${turn.sequence}`}
-        />
-      )}
-      <div className="media-badges">
-        {m?.mode === "video" && <Badge tone="accent">recorded on camera</Badge>}
-        {m?.mode === "typed" && (
-          <Badge tone="warn">
-            typed fallback{m.fallback_reason ? ` · ${m.fallback_reason}` : ""}
-          </Badge>
-        )}
-        {m?.mode === "seeded" && (
-          <Badge tone="neutral">seeded demo · no recording</Badge>
-        )}
-        {m?.stt && (
-          <Badge tone="neutral">
-            STT: {m.stt.engine}
-            {m.stt.model ? ` ${m.stt.model}` : ""} ({m.stt.where})
-          </Badge>
-        )}
-        {(m?.duration_s ?? sig?.duration_s) != null && (
-          <Badge tone="neutral">
-            {secs((m?.duration_s ?? sig?.duration_s) as number)} long
-            {m?.probe?.verified ? " · server-checked" : ""}
-          </Badge>
-        )}
-        {m?.check_code && m.check_code_heard != null && (
-          <Badge tone={m.check_code_heard ? "good" : "warn"}>
-            check code {m.check_code.split("").join(" ")}{" "}
-            {m.check_code_heard ? "heard" : "not heard"}
-          </Badge>
-        )}
-        {m?.seconds_since_question != null && (
-          <Badge tone="neutral">
-            uploaded {secs(m.seconds_since_question)} after question shown
-          </Badge>
-        )}
-        {sig?.speech_seconds != null && (
-          <Badge tone="neutral">
-            ~{Math.round(sig.speech_seconds)}s of speech
-          </Badge>
-        )}
-        {sig?.face_checked && sig.face_visible_ratio != null && (
-          <Badge tone={sig.face_visible_ratio >= 0.5 ? "good" : "warn"}>
-            face visible in {Math.round(sig.face_visible_ratio * 100)}% of
-            frames
-          </Badge>
-        )}
-        {(m?.flags ?? []).map((f) => (
-          <Badge key={f} tone="bad">
-            {MEDIA_FLAG_LABEL[f] ?? f}
-          </Badge>
-        ))}
-      </div>
-      {segs.length > 1 && url && (
-        <div className="segments" aria-label="Timed transcript">
-          {segs.map((sg, i) => (
-            <button
-              key={i}
-              type="button"
-              className="segment"
-              onClick={() => {
-                if (ref.current) {
-                  ref.current.currentTime = sg.start;
-                  void ref.current.play().catch(() => undefined);
-                }
-              }}
-            >
-              <time>{secs(sg.start)}</time>
-              {sg.text}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function TurnView({
-  turn,
-  rate,
-  focus,
-}: {
-  turn: Turn;
-  rate?: number;
-  focus?: boolean;
-}) {
-  const a = turn.meta?.analysis;
-  const hasMedia = turn.speaker === "student" && !!turn.meta?.media;
-  const timed = (turn.meta?.media?.stt?.segments?.length ?? 0) > 1;
-  return (
-    <div id={`turn-${turn.sequence}`} className={`turn turn-${turn.speaker}`}>
-      <div className="turn-head">
-        <strong>
-          {turn.speaker === "examiner" ? "ALITA examiner" : "Student"}
-        </strong>
-        {turn.meta?.follow_up && <Badge tone="warn">follow-up probe</Badge>}
-        {turn.meta?.difficulty === "challenge" && (
-          <Badge tone="accent">escalated</Badge>
-        )}
-        <span className="muted">#{turn.sequence}</span>
-      </div>
-      {hasMedia && <Playback turn={turn} rate={rate} focus={focus} />}
-      {!(hasMedia && timed && turn.media?.recording_url) && (
-        <p>{turn.content}</p>
-      )}
-      {turn.meta?.reason && turn.speaker === "examiner" && (
-        <small className="muted">Why: {turn.meta.reason}</small>
-      )}
-      {a && (
-        <div className="analysis">
-          <Badge
-            tone={
-              a.label === "strong"
-                ? "good"
-                : a.label === "thin"
-                  ? "bad"
-                  : "neutral"
-            }
-          >
-            {a.label}
-          </Badge>
-          <span>specificity {a.specificity.toFixed(2)}</span>
-          <span>grounding {a.grounding.toFixed(2)}</span>
-          <span>{a.word_count} words</span>
-          {a.notes.map((n) => (
-            <small key={n} className="note">
-              {n}
-            </small>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export default function SubmissionReview({
   id,
   canManage,
@@ -268,24 +79,18 @@ export default function SubmissionReview({
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [rate, setRate] = useState(savedSpeed);
-  const [focusSeq, setFocusSeq] = useState<number | null>(null);
+  const [focus, setFocus] = useState<{ seq: number; nonce: number } | null>(
+    null,
+  );
   const { data: queue } = useApi<ReviewQueue>(
-    canManage ? "/review-queue" : null,
+    canManage ? queuePath(null, savedQueueSort()) : null,
   );
   const jumped = useRef(false);
 
+  // The viva panel opens the answer, scrolls to it and starts its clip.
   const focusTurn = (seq: number) => {
     setPanel("viva");
-    setHighlight(`turn-${seq}`);
-    setFocusSeq(seq);
-    setTimeout(
-      () =>
-        document
-          .getElementById(`turn-${seq}`)
-          ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-      50,
-    );
+    setFocus((f) => ({ seq, nonce: (f?.nonce ?? 0) + 1 }));
   };
 
   // Deep links from the review queue: ?turn=N opens that answer's clip,
@@ -326,38 +131,12 @@ export default function SubmissionReview({
   const nextId = order.includes(id)
     ? order[order.indexOf(id) + 1]
     : order.find((x) => x !== id);
-  const flagged = (data.interview?.turns ?? [])
-    .map((t) => ({ seq: t.sequence, codes: turnSignals(t) }))
-    .filter((t) => t.codes.length > 0);
-  const changeRate = (r: number) => {
-    setRate(r);
-    globalThis.localStorage?.setItem("alita.playbackRate", String(r));
-  };
-  const stepFlag = (dir: 1 | -1) => {
-    if (!flagged.length) return;
-    const i = flagged.findIndex((f) => f.seq === focusSeq);
-    const next =
-      i < 0
-        ? dir === 1
-          ? 0
-          : flagged.length - 1
-        : (i + dir + flagged.length) % flagged.length;
-    focusTurn(flagged[next].seq);
-  };
   const released = Boolean(data.result);
   const editable = canManage && !released && Boolean(run);
 
   const jump = (e: Evidence) => {
-    if (e.source === "viva") {
-      setPanel("viva");
-      setTimeout(
-        () =>
-          document
-            .getElementById(`turn-${e.turn}`)
-            ?.scrollIntoView({ behavior: "smooth", block: "center" }),
-        50,
-      );
-      setHighlight(`turn-${e.turn}`);
+    if (e.source === "viva" && e.turn != null) {
+      focusTurn(e.turn);
     } else if (e.chunk_id) {
       setPanel("source");
       setHighlight(e.chunk_id);
@@ -801,80 +580,11 @@ export default function SubmissionReview({
                       {formatDate(data.interview.media.consented_at ?? "")}
                     </small>
                   )}
-                  <div className="flag-nav" data-testid="flag-nav">
-                    <div className="flag-nav-row">
-                      <strong>
-                        {flagged.length
-                          ? `Flagged answers · ${flagged.length}`
-                          : "No answer-level signals"}
-                      </strong>
-                      {flagged.length > 0 && (
-                        <span className="flag-step">
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => stepFlag(-1)}
-                          >
-                            ‹ Prev
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => stepFlag(1)}
-                          >
-                            Next flag ›
-                          </button>
-                        </span>
-                      )}
-                    </div>
-                    {flagged.length > 0 && (
-                      <div className="flag-chips">
-                        {flagged.map((f) => (
-                          <button
-                            key={f.seq}
-                            type="button"
-                            className={`flag-chip ${focusSeq === f.seq ? "active" : ""}`}
-                            onClick={() => focusTurn(f.seq)}
-                          >
-                            #{f.seq} ·{" "}
-                            {f.codes
-                              .map((c) => TURN_SIGNAL_LABEL[c])
-                              .join(", ")}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    <div
-                      className="speed"
-                      role="group"
-                      aria-label="Playback speed"
-                    >
-                      <span className="muted">Playback speed</span>
-                      {SPEEDS.map((sp) => (
-                        <button
-                          key={sp}
-                          type="button"
-                          aria-pressed={rate === sp}
-                          className={rate === sp ? "active" : ""}
-                          onClick={() => changeRate(sp)}
-                        >
-                          {sp}×
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  {data.interview.turns.map((t) => (
-                    <div
-                      key={t.sequence}
-                      className={highlight === `turn-${t.sequence}` ? "hl" : ""}
-                    >
-                      <TurnView
-                        turn={t}
-                        rate={rate}
-                        focus={focusSeq === t.sequence}
-                      />
-                    </div>
-                  ))}
+                  <VivaReviewPanel
+                    key={data.interview.id}
+                    interview={data.interview}
+                    focus={focus}
+                  />
                 </>
               ) : (
                 <Empty title="Viva not started">
