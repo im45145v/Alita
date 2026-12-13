@@ -89,6 +89,10 @@ class DecisionRow:
     ai_marks: float
     final_marks: float
     created_at: datetime
+    # The student and the viva the AI scored from, for the gap-by-group view
+    # (``alita.score_gap``). Set by ``load_rows`` only.
+    student_id: uuid.UUID | None = None
+    interview_id: uuid.UUID | None = None
 
     @property
     def diff(self) -> float:
@@ -289,6 +293,8 @@ def load_rows(
             ai_marks=float(decision.ai_marks),
             final_marks=float(decision.final_marks),
             created_at=decision.created_at,
+            student_id=sub.student_id,
+            interview_id=run.interview_id,
         )
     return list(latest.values())
 

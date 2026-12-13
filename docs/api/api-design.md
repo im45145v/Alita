@@ -95,10 +95,11 @@ internal handlers.
 
 ### Built: AI agreement report
 
-| Method and path                       | Permission         | Purpose                                                                                                                                                                                                                                                                          |
-| ------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/analytics/agreement`     | `analytics.course` | Optional `assignment_id`, `provider`, `model`. Agreement between AI and faculty marks, overall, `per_criterion` and `per_engine`, plus the assessments and engines in scope for filters. Faculty get the courses they teach; `analytics.institution` gets the whole institution. |
-| `GET /api/v1/analytics/agreement.csv` | `analytics.course` | Same filters. One row per decision: assessment, criterion, engine, AI marks, final marks, max marks, reviewer role, overridden. No student names or reasons; cells starting `= + - @` are defused. Audited as `analytics.agreement_exported`.                                    |
+| Method and path                           | Permission         | Purpose                                                                                                                                                                                                                                                                          |
+| ----------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/analytics/agreement`         | `analytics.course` | Optional `assignment_id`, `provider`, `model`. Agreement between AI and faculty marks, overall, `per_criterion` and `per_engine`, plus the assessments and engines in scope for filters. Faculty get the courses they teach; `analytics.institution` gets the whole institution. |
+| `GET /api/v1/analytics/agreement.csv`     | `analytics.course` | Same filters. One row per decision: assessment, criterion, engine, AI marks, final marks, max marks, reviewer role, overridden. No student names or reasons; cells starting `= + - @` are defused. Audited as `analytics.agreement_exported`.                                    |
+| `GET /api/v1/analytics/agreement/gap.csv` | `analytics.course` | Same filters. One row per group of `gap_by_group` (below): dimension, group, students, decisions, mean gap, within one band, the rest's mean gap, gap against the rest, note. Hidden groups carry only the note. Audited as `analytics.gap_by_group_exported`.                   |
 
 Counted rows are the latest decision per submission and criterion. Exact means
 within 0.01 marks; within 10% means within a tenth of the criterion's maximum;
@@ -108,6 +109,18 @@ generous); kappa is quadratic weighted kappa on the rubric's four bands
 descriptors, else on five equal ranges, named in `kappa_buckets`. An
 assessment outside the caller's scope is a 404. Empty scopes return
 `decisions: 0` and nulls.
+
+The report also returns `gap_by_group` (`alita/score_gap.py`), computed on the
+same filtered decisions and never on blind marks: `min_students` (5),
+`overall`, and `dimensions` (`section`, `viva_mode`, `accommodation`), each
+with `groups` of `students`, `decisions`, `mean_gap_percent` (mean of AI minus
+faculty as a share of the criterion maximum), `within_one_band_rate` (same or
+neighbouring band), `rest_mean_gap_percent` and `gap_vs_rest_points`. A group
+with fewer than 5 students has `hidden: "fewer_than_min_students"` and null
+figures; further groups of the same dimension (smallest first) get
+`hidden: "protects_smaller_group"` until the hidden groups hold at least 5
+distinct students together (a student in two sections counts once), so a
+hidden group cannot be worked out by subtraction.
 
 ### Built: blind calibration
 
