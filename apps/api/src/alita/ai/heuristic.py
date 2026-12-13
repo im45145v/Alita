@@ -436,7 +436,156 @@ def _q(item: dict[str, Any]) -> str:
     return str(item["quote"]).rstrip(". ")
 
 
-def plan_viva(profile: dict[str, Any]) -> list[dict[str, Any]]:
+CREATIVE_RX = re.compile(r"creativ|original|innovat|novel", re.I)
+# Report phrases that show options weighed and an idea of the student's own.
+CREATIVITY_SIGNALS = [
+    "alternative",
+    "alternatives",
+    "instead of",
+    "we chose",
+    "i chose",
+    "trade-off",
+    "tradeoff",
+    "novel",
+    "unlike",
+    "we tested",
+    "i tested",
+    "prototype",
+    "rejected",
+    "our idea",
+    "my idea",
+]
+# Opening and closing questions that check the student did the work.
+OWNERSHIP_TOPICS = ("context_ownership", "reflection_contribution")
+OWNERSHIP_KEY = "originality_ownership"
+
+
+def is_creativity_criterion(criterion: CriterionIn) -> bool:
+    """A criterion about original ideas, not the viva-verified ownership one."""
+    if criterion.key == OWNERSHIP_KEY or "ownership" in criterion.name.lower():
+        return False
+    return bool(CREATIVE_RX.search(f"{criterion.name} {criterion.description}"))
+
+
+def _best_sentence(chunks: list[ChunkIn], signals: list[str]) -> dict[str, Any] | None:
+    """The submission sentence that matches the most criterion signals."""
+    best: tuple[int, dict[str, Any]] | None = None
+    for chunk in blank_keyword_lists(chunks):
+        for sentence in sentences(chunk.text):
+            n_words = len(sentence.split())
+            if n_words < 6 or n_words > 70:
+                continue
+            low = sentence.lower()
+            hits = sum(1 for sig in signals if sig and sig in low)
+            if hits and (best is None or hits > best[0]):
+                best = (hits, _cite(chunk, sentence))
+    return best[1] if best else None
+
+
+def _rubric_topic(
+    criterion: CriterionIn, chunks: list[ChunkIn] | None
+) -> dict[str, Any]:
+    """One viva question for a rubric criterion the core plan does not cover."""
+    name = criterion.name.strip() or criterion.key
+    anchor = _best_sentence(chunks, _signals_for(criterion)) if chunks else None
+    if is_creativity_criterion(criterion):
+        lead = (
+            f"Your report says: “{_q(anchor)}”. For {name}: "
+            if anchor
+            else f"For {name}, take the main idea in your submission: "
+        )
+        return {
+            "id": f"rubric:{criterion.key}",
+            "criterion_key": criterion.key,
+            "prompt": lead + "which alternatives did you consider and reject "
+            "before settling on this, and which part of the idea was your own "
+            "rather than taken from a source, a classmate or a tool?",
+            "challenge": "If you had to make this idea more original, what would "
+            "you change and what would that cost you?",
+            "probe": "Name one specific alternative you rejected and why, and "
+            "say where the starting idea came from.",
+            "anchor": anchor,
+        }
+    return {
+        "id": f"rubric:{criterion.key}",
+        "criterion_key": criterion.key,
+        "prompt": (
+            f"Your report says: “{_q(anchor)}”. For {name}, walk me through "
+            "how you did this yourself and what you would do differently."
+            if anchor
+            else f"Your assignment is assessed on {name}. Point me to the part "
+            "of your submission that best shows this, explain how you did it, "
+            "and say what you would do differently."
+        ),
+        "challenge": f"What is the weakest part of your work on {name}, and how "
+        "would you defend it if your examiner challenged it?",
+        "probe": f"Be specific about {name}: name one concrete step you took, "
+        "what it showed, and one decision you made yourself.",
+        "anchor": anchor,
+    }
+
+
+def plan_viva(
+    profile: dict[str, Any],
+    criteria: list[CriterionIn] | None = None,
+    chunks: list[ChunkIn] | None = None,
+) -> list[dict[str, Any]]:
+    """Plan the viva. With ``criteria`` the plan follows the assignment's
+    own rubric: core questions only for criteria it has, one anchored
+    question for every other criterion with marks, highest marks first."""
+    plan = _core_plan(profile)
+    if criteria is None:
+        return plan
+    return _fit_to_rubric(plan, criteria, chunks)
+
+
+def _fit_to_rubric(
+    plan: list[dict[str, Any]],
+    criteria: list[CriterionIn],
+    chunks: list[ChunkIn] | None,
+) -> list[dict[str, Any]]:
+    marks = {c.key: float(c.max_marks) for c in criteria if c.max_marks > 0}
+    viva_keys = [
+        c.key for c in criteria if c.evidence_source == "viva" and c.key in marks
+    ]
+    ownership_key = (
+        OWNERSHIP_KEY
+        if OWNERSHIP_KEY in marks
+        else (viva_keys[0] if viva_keys else None)
+    )
+    kept: list[dict[str, Any]] = []
+    for item in plan:
+        if item["id"] in OWNERSHIP_TOPICS:
+            # Always asked as an integrity check; tagged to the rubric's
+            # ownership criterion when it has one, otherwise to none.
+            kept.append(
+                {**item, "criterion_key": ownership_key, "integrity_check": True}
+            )
+        elif item["criterion_key"] in marks:
+            kept.append(item)
+    covered = {item["criterion_key"] for item in kept}
+    for criterion in criteria:
+        if criterion.key in marks and criterion.key not in covered:
+            kept.append(_rubric_topic(criterion, chunks))
+            covered.add(criterion.key)
+
+    opening = [p for p in kept if p["id"] == "context_ownership"]
+    closing = [p for p in kept if p["id"] == "reflection_contribution"]
+    middle = [p for p in kept if p["id"] not in OWNERSHIP_TOPICS]
+    seen: Counter[str] = Counter()
+    ranked: list[tuple[int, float, int, dict[str, Any]]] = []
+    for index, item in enumerate(middle):
+        key = str(item["criterion_key"])
+        # Every criterion's first question comes before any second one, and
+        # within each round the most-weighted criteria come first, so a short
+        # viva never cuts off what the teacher cares about most.
+        ranked.append((seen[key], -marks.get(key, 0.0), index, item))
+        seen[key] += 1
+    ranked.sort(key=lambda r: (r[0], r[1], r[2]))
+    return opening + [r[3] for r in ranked] + closing
+
+
+def _core_plan(profile: dict[str, Any]) -> list[dict[str, Any]]:
     quant = profile.get("quantitative_claims") or []
     frameworks = profile.get("frameworks") or []
     recs = profile.get("recommendations") or []
@@ -571,6 +720,10 @@ def plan_viva(profile: dict[str, Any]) -> list[dict[str, Any]]:
     return plan
 
 
+def _probe_for(topic_id: str, by_id: dict[str, dict[str, Any]]) -> str:
+    return FOLLOW_UPS.get(topic_id) or str(by_id.get(topic_id, {}).get("probe") or "")
+
+
 def next_question(
     plan: list[dict[str, Any]], turns: list[TurnIn], max_questions: int
 ) -> dict[str, Any] | None:
@@ -590,7 +743,7 @@ def next_question(
         and last_a is not None
         and analysis.get("thin")
         and not last_q.meta.get("follow_up")
-        and last_q.meta.get("topic_id") in FOLLOW_UPS
+        and _probe_for(str(last_q.meta.get("topic_id")), by_id)
     ):
         topic_id = str(last_q.meta["topic_id"])
         return {
@@ -598,7 +751,7 @@ def next_question(
             "criterion_key": by_id.get(topic_id, {}).get("criterion_key"),
             "follow_up": True,
             "difficulty": "probe",
-            "text": FOLLOW_UPS[topic_id],
+            "text": _probe_for(topic_id, by_id),
             "reason": "Previous answer was thin or generic; probing the same topic.",
             "anchor": by_id.get(topic_id, {}).get("anchor"),
         }
@@ -756,7 +909,10 @@ def summarise_viva(turns: list[TurnIn]) -> dict[str, Any]:
 def _signals_for(criterion: CriterionIn) -> list[str]:
     if criterion.signals:
         return [s.lower() for s in criterion.signals]
-    return sorted(set(content_tokens(f"{criterion.name} {criterion.description}")))
+    own = set(content_tokens(f"{criterion.name} {criterion.description}"))
+    if is_creativity_criterion(criterion):
+        own |= set(CREATIVITY_SIGNALS)
+    return sorted(own)
 
 
 def _retrieve(

@@ -675,7 +675,15 @@ def start_or_resume_interview(
     if submission.status not in {"viva_pending", "under_review"}:
         raise HTTPException(status.HTTP_409_CONFLICT, "Viva not available yet")
     version = current_version(db, submission)
-    plan = engine.plan_viva(version.project_profile)
+    rubric = latest_rubric(db, assignment.id, published_only=True)
+    # The viva follows this assignment's own rubric, custom criteria included.
+    plan = engine.plan_viva(
+        version.project_profile,
+        [to_criterion_in(c) for c in rubric_criteria(db, rubric.id)]
+        if rubric is not None
+        else None,
+        [ChunkIn(str(c.id), c.locator, c.text) for c in version_chunks(db, version)],
+    )
     interview = Interview(
         institution_id=principal.institution_id,
         submission_id=submission.id,
