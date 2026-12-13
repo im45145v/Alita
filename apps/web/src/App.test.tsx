@@ -96,6 +96,51 @@ describe("App", () => {
     const headers = calls[0][1]?.headers as Record<string, string>;
     expect(headers["x-alita-csrf"]).toBe("1");
   });
+
+  it("explains an institution sign-in that didn't go through", async () => {
+    window.location.hash = "#/login?sso=not_on_roster";
+    vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      jsonResponse(401, { detail: "Not signed in" }),
+    );
+    await act(async () => root.render(<App />));
+    expect(container.textContent).toContain("isn't on Alita's roster yet");
+    expect(window.location.hash).toBe("#/");
+  });
+
+  it("says so when an email's institution has no single sign-on", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input) =>
+        String(input).endsWith("/auth/oidc/discover")
+          ? jsonResponse(200, { available: false })
+          : jsonResponse(401, { detail: "Not signed in" }),
+      );
+    await act(async () => root.render(<App />));
+    const email = container.querySelector(
+      'input[type="email"]',
+    ) as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    await act(async () => {
+      setter.call(email, "someone@gmail.com");
+      email.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const button = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent === "Sign in with your institution",
+    )!;
+    await act(async () => button.click());
+    expect(container.textContent).toContain(
+      "hasn't set up single sign-on in Alita",
+    );
+    const discover = fetchMock.mock.calls.find(([url]) =>
+      String(url).endsWith("/auth/oidc/discover"),
+    );
+    expect(JSON.parse(String(discover?.[1]?.body))).toEqual({
+      email: "someone@gmail.com",
+    });
+  });
 });
 
 describe("router", () => {

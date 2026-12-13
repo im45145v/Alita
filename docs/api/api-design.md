@@ -85,13 +85,28 @@ internal handlers.
 
 ### Built: roster import and account setup
 
-| Method and path                                   | Permission       | Purpose                                                                                                                   |
-| ------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `POST /api/v1/admin/roster/preview`               | `members.manage` | Body `{csv}`. Plans every row (`create`, `update`, `unchanged`, `error`) with reasons. Writes nothing.                    |
-| `POST /api/v1/admin/roster/import`                | `members.manage` | Same body. Applies only if no row has an error (else 422 with the plan). Returns one-time `setup_links` for new accounts. |
-| `POST /api/v1/admin/members/{user_id}/setup-link` | `members.manage` | New link for a member who has never set a password; revokes earlier links. 409 if the account already has a password.     |
-| `POST /api/v1/auth/setup-password/check`          | none             | Body `{token}`. Returns whose account the link is for, or 410.                                                            |
-| `POST /api/v1/auth/setup-password`                | none             | Body `{token, password}` (10 to 200 characters). Sets the first password and consumes the link.                           |
+| Method and path                                   | Permission       | Purpose                                                                                                                                                |
+| ------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /api/v1/admin/roster/preview`               | `members.manage` | Body `{csv}`. Plans every row (`create`, `update`, `unchanged`, `error`) with reasons. Writes nothing.                                                 |
+| `POST /api/v1/admin/roster/import`                | `members.manage` | Same body. Applies only if no row has an error (else 422 with the plan). Returns one-time `setup_links` for new accounts.                              |
+| `POST /api/v1/admin/members/{user_id}/setup-link` | `members.manage` | New link for a member who has never set a password; revokes earlier links. 409 if the account already has a password or signs in with institution SSO. |
+| `POST /api/v1/auth/setup-password/check`          | none             | Body `{token}`. Returns whose account the link is for, or 410.                                                                                         |
+| `POST /api/v1/auth/setup-password`                | none             | Body `{token, password}` (10 to 200 characters). Sets the first password and consumes the link.                                                        |
+
+### Built: institution sign-in (OpenID Connect)
+
+| Method and path                          | Permission | Purpose                                                                                                                                                                                                             |
+| ---------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/v1/auth/oidc/discover`        | none       | Body `{email}`. Says whether an enabled provider covers the email's domain (`{available, provider, display_name}`). Says nothing about accounts.                                                                    |
+| `GET /api/v1/auth/oidc/{provider}/start` | none       | Optional `login_hint`. Records state, nonce and PKCE verifier, sets a short-lived browser-binding cookie, and redirects (303) to the provider.                                                                      |
+| `GET /api/v1/auth/oidc/callback`         | none       | Provider redirect target. Checks state and browser binding, swaps the code (with PKCE), checks the ID token, links or finds the rostered account and opens a session. Redirects to `#/` or to `#/login?sso=<code>`. |
+
+Failure codes: `expired`, `cancelled`, `not_on_roster`, `email_unverified`,
+`already_linked`, `provider_rejected`, `provider_unavailable`,
+`provider_misconfigured`, `unknown_provider`. Providers are managed with
+`python -m alita.sso` by the platform operator, so there is no admin API for
+them yet. `GET /api/v1/admin/members` now also returns `sso` (true once the
+person has signed in with their institution).
 
 ## Errors
 

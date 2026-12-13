@@ -1,6 +1,11 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
 import { ErrorNote } from "../components/ui";
+import { NO_SSO, ssoErrorFromHash, ssoStartUrl } from "../sso";
+
+type Discovery =
+  | { available: false }
+  | { available: true; provider: string; display_name: string };
 
 const DEMO = [
   {
@@ -28,6 +33,38 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Back from an institution sign-in that didn't go through.
+  useEffect(() => {
+    const message = ssoErrorFromHash(window.location.hash);
+    if (!message) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setError(message);
+    window.history.replaceState(null, "", "#/");
+  }, []);
+
+  const institutionSignIn = async () => {
+    if (!email.trim()) {
+      setError("Enter your institution email first.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const found = await api<Discovery>("/auth/oidc/discover", {
+        body: { email: email.trim() },
+      });
+      if (!found.available) {
+        setError(NO_SSO);
+        setBusy(false);
+        return;
+      }
+      window.location.assign(ssoStartUrl(found.provider, email));
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
 
   const submit = async (
     event?: FormEvent,
@@ -111,9 +148,17 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
           <button className="btn btn-primary btn-block" disabled={busy}>
             {busy ? "Signing in…" : "Sign in"}
           </button>
+          <button
+            className="btn btn-secondary btn-block"
+            type="button"
+            disabled={busy}
+            onClick={() => void institutionSignIn()}
+          >
+            Sign in with your institution
+          </button>
           <p className="fine">
-            Local email + password sessions. Institutional SSO (OIDC/SAML) is on
-            the roadmap.
+            If your institution has single sign-on set up in Alita, enter your
+            institution email and use the button above. No password needed.
           </p>
         </form>
         <div className="demo-box">

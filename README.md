@@ -30,7 +30,7 @@ packaging hypotheses, risks, and next priorities).
 | Adaptive viva     | Questions anchored on the student's own claims (problem statement, figures, frameworks, recommendation, implementation). Thin or generic answers get a follow-up probe; strong answers escalate to harder variants.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Integrity signals | Generic/boilerplate language density, unsourced figures, thin or ungrounded viva answers, answers read verbatim from the report, and measured video signals: **no speech detected** (after one re-record prompt), **face not visible** in most sampled frames, answers **typed instead of recorded**, **check code not heard** (each question shows a random code the student says first), **picture barely changes** (still image), **long gap before answering**, plus report-side **copied from a classmate**, **keyword lists**, **hidden DOCX text** and **instructions aimed at the grader**. Pre-recorded clips longer than the question has been open, replayed bytes, forged containers and replacing an answered question are refused by the server. Faculty can set an assignment to **video only** (default: typed fallback allowed and flagged). See `docs/security/cheat-threat-model.md`. Shown to faculty only, labelled as signals, never as misconduct findings. No proctoring score is invented. |
 | Human in the loop | Faculty decisions are append-only records (AI marks, final marks, reason, reviewer). Overrides require a reason. Release without a completed viva requires explicit confirmation. Students never see AI drafts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Institution admin | Cohort analytics (criterion averages, distribution, risk mix, faculty override rate), an append-only audit trail, and **roster import**: upload a CSV of students and faculty, see row by row what will happen (new account, enrolment, no change, error), then import all or nothing. New people get a one-time link to set their password (7 days, single use, only the hash is stored); existing people are enrolled without a new link.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Institution admin | Cohort analytics (criterion averages, distribution, risk mix, faculty override rate), an append-only audit trail, and **roster import**: upload a CSV of students and faculty, see row by row what will happen (new account, enrolment, no change, error), then import all or nothing. New people get a one-time link to set their password (7 days, single use, only the hash is stored); existing people are enrolled without a new link. Where the institution has single sign-on set up, people can sign in with their institution account instead.                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Audit             | Sign-ins, assessment/rubric publication, uploads (with file hashes), viva start/finish, every AI run, overrides and releases. Free text is never logged. PostgreSQL triggers make evidence tables append-only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ### Video viva engines: free and local only
@@ -100,6 +100,44 @@ export STORAGE_DIR=$PWD/.storage MODEL_DIR=$PWD/.models
 npm ci && npm run dev --workspace @alita/web
 ```
 
+### Institution sign-in (OpenID Connect)
+
+People on an institution's roster can sign in with their institution account
+(Google Workspace, Microsoft Entra ID, Okta, Keycloak or any OpenID Connect
+provider) from **Sign in with your institution** on the login page. Sign-in
+never creates accounts: it links to someone already imported or added, whose
+verified email is in the provider's domains. After the first sign-in it
+follows the provider's stable subject, and any unused setup link for that
+person stops working.
+
+Because whoever controls a provider can sign in as anyone on that roster,
+providers are added by the platform operator after checking with the
+institution's IT team:
+
+1. Register Alita with the provider as a web application (confidential
+   client) with the redirect URI `${WEB_BASE_URL}/api/v1/auth/oidc/callback`
+   (or set `OIDC_REDIRECT_URI`), scopes `openid email profile`.
+2. Put the client secret in the API's environment under a name of your
+   choice, for example `OIDC_DIM_GOOGLE_SECRET`. The secret is never stored
+   in the database.
+3. Add the provider:
+
+```sh
+cd apps/api
+python -m alita.sso add --institution dim --slug dim-google \
+  --name "DIM Google Workspace" --issuer https://accounts.google.com \
+  --client-id 1234.apps.googleusercontent.com \
+  --secret-env OIDC_DIM_GOOGLE_SECRET --domains dim.edu
+python -m alita.sso list            # enable / disable <slug> also work
+```
+
+Each email domain belongs to one provider. Add `--trust-email` only for an
+issuer that belongs to a single organisation and leaves out the
+`email_verified` claim (a single-tenant Microsoft Entra issuer such as
+`https://login.microsoftonline.com/<tenant-id>/v2.0`). Providers must use
+HTTPS; `OIDC_ALLOW_HTTP=true` (ignored when `ALITA_ENV=production`) and
+`--allow-http` exist only for a local test provider.
+
 ### Demo accounts
 
 All seeded accounts use the password **`alita-demo`** (fictional local demo
@@ -161,7 +199,7 @@ against PostgreSQL 16 with pgvector.
 
 This is a credible MVP, not a production deployment. Known gaps:
 
-- **SSO:** no OIDC/SAML yet (only local email + password). No MFA or self-service password reset. Imported accounts get a setup link that the admin copies and sends; Alita does not email it yet. An email that already has an account at another institution can't be imported (emails are global and login picks one institution), and the import error tells that admin the email is in use elsewhere.
+- **SSO:** institution sign-in with OpenID Connect works for people already on the roster (see [Institution sign-in](#institution-sign-in-openid-connect)). It has been tested against a local test provider, not yet against Google Workspace or Microsoft Entra themselves. No SAML, no MFA, no self-service password reset, and institutions can't yet require SSO instead of passwords. Providers are added by the platform operator from the command line, not by institution admins. Imported accounts also get a setup link that the admin copies and sends; Alita does not email it yet. An email that already has an account at another institution can't be imported (emails are global and login picks one institution), and the import error tells that admin the email is in use elsewhere.
 - **RLS:** tenant isolation is enforced in application code and covered by tests. Composite tenant foreign keys make the database refuse any row that points at another institution's record. PostgreSQL row-level security and a separate least-privilege DB role are designed but not applied.
 - **Storage:** files go to local disk behind an `ObjectStore` interface. S3-compatible storage, signed URLs, malware scanning and retention/deletion jobs are not built. Scanned PDFs need OCR, which is not supported yet.
 - **AI:** the default engine is heuristic. LLM scoring is optional, only for self-hosted endpoints, and has not been calibrated against faculty marks. No embeddings or RAG yet (pgvector is installed but unused).

@@ -157,15 +157,16 @@ rate, and student dispute rate.
 | **Data protection (India DPDP Act 2023, GDPR for international students/partners)**                                          | Tenant isolation, offline default engine (no third-party processors), audit trail, minimal PII. To do: consent notices, retention/deletion, in-region hosting, DPIA, DPA templates.                                                                                                                                                         |
 | **Model bias / language and accent bias** against non-native English speakers                                                | Specificity is scored on content (figures, grounding, first-hand process), not polish or accent. Faculty can always watch the original clip when a transcript looks wrong. Next: multilingual Whisper model and per-cohort score-gap monitoring.                                                                                            |
 | **Adoption:** faculty workload during term, LMS lock-in                                                                      | Start one course per pilot. CSV roster import with one-time setup links. Next: Moodle/Canvas LTI.                                                                                                                                                                                                                                           |
-| **Security:** student work is sensitive                                                                                      | HttpOnly sessions, CSRF header, permission codes, cross-tenant tests, append-only evidence tables. Next: RLS, SSO, object storage with signed URLs, malware scanning.                                                                                                                                                                       |
+| **Security:** student work is sensitive                                                                                      | HttpOnly sessions, CSRF header, permission codes, cross-tenant tests, append-only evidence tables, OIDC sign-in, composite tenant keys. Next: RLS, object storage with signed URLs, malware scanning.                                                                                                                                       |
 
 ## Next three priorities
 
-1. **Institutional SSO + tenant hardening:** OIDC (Google Workspace /
-   Microsoft Entra) and PostgreSQL RLS with a least-privilege app role. This
-   unblocks any real pilot with IT sign-off. (Done: CSV roster import with
-   setup links, which SSO will reuse for enrolment, and composite tenant
-   foreign keys.)
+1. **Institutional SSO + tenant hardening:** PostgreSQL RLS with a
+   least-privilege app role, then an SSO-only option per institution and MFA
+   for admins. This unblocks any real pilot with IT sign-off. (Done: CSV
+   roster import with setup links, composite tenant foreign keys, and OIDC
+   sign-in for rostered people with Google Workspace, Microsoft Entra or any
+   OpenID Connect provider.)
 2. **Calibrated AI scoring:** add a self-hosted LLM and embeddings (pgvector)
    for retrieval-grounded scoring, then calibrate against about 100
    faculty-graded MBA projects. Ship the LLM path only once agreement with
