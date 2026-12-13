@@ -358,11 +358,10 @@ class RetentionUpdate(BaseModel):
 def _retention_view(db: DbSession, principal: Principal) -> dict[str, Any]:
     institution = principal.institution
     days = retention.recording_days(institution)
-    preview = (
-        retention.purge_institution(db, institution, dry_run=True)
-        if days is not None
-        else None
-    )
+    # A dry run also without a policy: a notice a student agreed to can
+    # still set a period for their recordings.
+    dry = retention.purge_institution(db, institution, dry_run=True)
+    preview = dry if days is not None or dry.counted else None
     deleted_total = db.scalar(
         select(func.count())
         .select_from(RecordingDeletion)
