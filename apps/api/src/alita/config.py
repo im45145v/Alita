@@ -31,6 +31,8 @@ class Settings:
     model_dir: Path
     max_video_mb: int
     max_answer_seconds: int
+    web_base_url: str
+    setup_link_ttl_hours: int
 
     @property
     def is_production(self) -> bool:
@@ -69,6 +71,11 @@ def load_settings() -> Settings:
         model_dir=Path(os.getenv("MODEL_DIR", "/tmp/alita-models")),
         max_video_mb=int(os.getenv("MAX_VIDEO_MB", "150")),
         max_answer_seconds=int(os.getenv("MAX_ANSWER_SECONDS", "180")),
+        # Where account setup links point. Defaults to the first web origin.
+        web_base_url=(
+            os.getenv("WEB_BASE_URL") or origins.split(",")[0].strip()
+        ).rstrip("/"),
+        setup_link_ttl_hours=int(os.getenv("SETUP_LINK_TTL_HOURS", "168")),
     )
 
 

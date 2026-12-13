@@ -156,15 +156,16 @@ rate, and student dispute rate.
 | **Faculty trust:** "a black box graded my students".                                                                         | Cited evidence on every mark, deterministic default engine, mandatory override reasons, override-rate dashboard, and a calibration study before any LLM scoring.                                                                                                                                                                            |
 | **Data protection (India DPDP Act 2023, GDPR for international students/partners)**                                          | Tenant isolation, offline default engine (no third-party processors), audit trail, minimal PII. To do: consent notices, retention/deletion, in-region hosting, DPIA, DPA templates.                                                                                                                                                         |
 | **Model bias / language and accent bias** against non-native English speakers                                                | Specificity is scored on content (figures, grounding, first-hand process), not polish or accent. Faculty can always watch the original clip when a transcript looks wrong. Next: multilingual Whisper model and per-cohort score-gap monitoring.                                                                                            |
-| **Adoption:** faculty workload during term, LMS lock-in                                                                      | Start one course per pilot. Next: Moodle/Canvas LTI and bulk roster import.                                                                                                                                                                                                                                                                 |
+| **Adoption:** faculty workload during term, LMS lock-in                                                                      | Start one course per pilot. CSV roster import with one-time setup links. Next: Moodle/Canvas LTI.                                                                                                                                                                                                                                           |
 | **Security:** student work is sensitive                                                                                      | HttpOnly sessions, CSRF header, permission codes, cross-tenant tests, append-only evidence tables. Next: RLS, SSO, object storage with signed URLs, malware scanning.                                                                                                                                                                       |
 
 ## Next three priorities
 
 1. **Institutional SSO + tenant hardening:** OIDC (Google Workspace /
-   Microsoft Entra), bulk roster import, PostgreSQL RLS with a
+   Microsoft Entra), PostgreSQL RLS with a
    least-privilege app role, and composite tenant FKs. This unblocks any real
-   pilot with IT sign-off.
+   pilot with IT sign-off. (CSV roster import with setup links is done; SSO
+   will reuse its enrolment step.)
 2. **Calibrated AI scoring:** add a self-hosted LLM and embeddings (pgvector)
    for retrieval-grounded scoring, then calibrate against about 100
    faculty-graded MBA projects. Ship the LLM path only once agreement with

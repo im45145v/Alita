@@ -106,6 +106,34 @@ class AuthSession(Base):
     user_agent: Mapped[str | None] = mapped_column(String(300), nullable=True)
 
 
+class AccountSetupToken(Base):
+    """One-time link that lets an imported person choose their password.
+
+    Only the SHA-256 of the token is stored. A token is issued only for an
+    account that has no password yet, so an admin can never use one to take
+    over an account someone already uses. Using a token revokes the others.
+    """
+
+    __tablename__ = "account_setup_tokens"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 class LoginAttempt(Base):
     """Persisted login attempts for throttling (survives restarts, shared by
     API workers). Pre-authentication, so not tenant-scoped; keyed by the

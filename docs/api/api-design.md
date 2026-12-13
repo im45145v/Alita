@@ -83,6 +83,16 @@ These are illustrative resource boundaries, not promises that every operation
 is a public REST endpoint. Bulk import and provider callbacks may use separate
 internal handlers.
 
+### Built: roster import and account setup
+
+| Method and path                                   | Permission       | Purpose                                                                                                                   |
+| ------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/v1/admin/roster/preview`               | `members.manage` | Body `{csv}`. Plans every row (`create`, `update`, `unchanged`, `error`) with reasons. Writes nothing.                    |
+| `POST /api/v1/admin/roster/import`                | `members.manage` | Same body. Applies only if no row has an error (else 422 with the plan). Returns one-time `setup_links` for new accounts. |
+| `POST /api/v1/admin/members/{user_id}/setup-link` | `members.manage` | New link for a member who has never set a password; revokes earlier links. 409 if the account already has a password.     |
+| `POST /api/v1/auth/setup-password/check`          | none             | Body `{token}`. Returns whose account the link is for, or 410.                                                            |
+| `POST /api/v1/auth/setup-password`                | none             | Body `{token, password}` (10 to 200 characters). Sets the first password and consumes the link.                           |
+
 ## Errors
 
 Use RFC 9457-style `application/problem+json` with a stable ALITA error code:

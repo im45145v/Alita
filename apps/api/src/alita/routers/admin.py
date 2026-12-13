@@ -3,9 +3,10 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
-from alita import audit, serializers, throttle
+from alita import audit, roster, serializers, throttle
 from alita.deps import DbSession, Principal, require
 from alita.models import Assignment, AuditLog, Membership, OrgUnit, Submission, User
 from alita.permissions import ROLE_LABELS, Perm
@@ -115,8 +116,10 @@ def members(
             "email": u.email,
             "recent_failed_logins": recent.get(u.email, 0),
             "role": ROLE_LABELS.get(m.role_code, m.role_code),
+            "role_code": m.role_code,
             "external_ref": m.external_ref,
             "status": m.status,
+            "account": "active" if u.password_hash else "setup_pending",
         }
         for u, m in rows
     ]
@@ -153,3 +156,144 @@ def unlock_login(
     )
     db.commit()
     return {"cleared_failures": cleared}
+
+
+class RosterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    csv: str = Field(min_length=1, max_length=roster.MAX_CSV_CHARS)
+
+
+def _planned(db: DbSession, principal: Principal, body: RosterRequest) -> list[Any]:
+    try:
+        rows = roster.parse(body.csv)
+    except roster.RosterFormatError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    roster.plan(db, principal.institution_id, rows)
+    return rows
+
+
+@router.post("/roster/preview")
+def roster_preview(
+    body: RosterRequest,
+    db: DbSession,
+    principal: Annotated[Principal, Depends(require(Perm.MEMBERS_MANAGE))],
+) -> dict[str, Any]:
+    """Show what an import would do, row by row. Writes nothing."""
+    rows = _planned(db, principal, body)
+    return {
+        "summary": roster.summary(rows),
+        "rows": [r.as_dict() for r in rows],
+    }
+
+
+@router.post("/roster/import")
+def roster_import(
+    body: RosterRequest,
+    request: Request,
+    db: DbSession,
+    principal: Annotated[Principal, Depends(require(Perm.MEMBERS_MANAGE))],
+) -> dict[str, Any]:
+    """Apply an import. All or nothing: any row error rejects the file.
+
+    The response carries one-time setup links for new accounts. They are
+    shown once and never stored in readable form."""
+    rows = _planned(db, principal, body)
+    counts = roster.summary(rows)
+    request_id = getattr(request.state, "request_id", None)
+    if counts["error"]:
+        audit.record(
+            db,
+            institution_id=principal.institution_id,
+            actor_id=principal.user_id,
+            action="roster.import",
+            outcome="rejected",
+            details=counts,
+            request_id=request_id,
+        )
+        db.commit()
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            {
+                "message": "Fix the rows with errors, then import again.",
+                "summary": counts,
+                "rows": [r.as_dict() for r in rows],
+            },
+        )
+    links = roster.apply(db, principal.institution_id, rows, principal.user_id)
+    for link in links:
+        audit.record(
+            db,
+            institution_id=principal.institution_id,
+            actor_id=principal.user_id,
+            action="account.setup_link_issued",
+            target_type="user",
+            target_id=link["user_id"],
+            details={"via": "roster_import"},
+            request_id=request_id,
+        )
+    audit.record(
+        db,
+        institution_id=principal.institution_id,
+        actor_id=principal.user_id,
+        action="roster.import",
+        details=counts,
+        request_id=request_id,
+    )
+    db.commit()
+    return {
+        "summary": counts,
+        "rows": [r.as_dict() for r in rows],
+        "setup_links": links,
+    }
+
+
+@router.post("/members/{user_id}/setup-link")
+def new_setup_link(
+    user_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    principal: Annotated[Principal, Depends(require(Perm.MEMBERS_MANAGE))],
+) -> dict[str, Any]:
+    """Issue a fresh setup link (revoking earlier ones) for a member who has
+    not chosen a password yet. Never for an account already in use, so an
+    admin can't take over someone's account this way."""
+    user = db.scalar(
+        select(User)
+        .join(Membership, Membership.user_id == User.id)
+        .where(
+            User.id == user_id,
+            Membership.institution_id == principal.institution_id,
+            Membership.status == "active",
+        )
+    )
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Member not found")
+    if user.password_hash is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This person has already set a password, so a setup link isn't needed.",
+        )
+    token, expires = roster.issue_setup_token(
+        db,
+        institution_id=principal.institution_id,
+        user_id=user.id,
+        created_by=principal.user_id,
+    )
+    audit.record(
+        db,
+        institution_id=principal.institution_id,
+        actor_id=principal.user_id,
+        action="account.setup_link_issued",
+        target_type="user",
+        target_id=user.id,
+        details={"via": "admin_reissue"},
+        request_id=getattr(request.state, "request_id", None),
+    )
+    db.commit()
+    return {
+        "user_id": str(user.id),
+        "email": user.email,
+        "name": user.display_name,
+        "link": roster.setup_link(token),
+        "expires_at": expires.isoformat(),
+    }

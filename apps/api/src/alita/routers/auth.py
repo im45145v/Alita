@@ -5,12 +5,24 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from alita import audit, throttle
+from alita import audit, roster, throttle
 from alita.config import settings
 from alita.deps import SESSION_COOKIE, CurrentPrincipal, DbSession
-from alita.models import AuthSession, Institution, Membership, User
+from alita.models import (
+    AccountSetupToken,
+    AuthSession,
+    Institution,
+    Membership,
+    User,
+)
 from alita.permissions import ROLE_LABELS
-from alita.security import DUMMY_HASH, hash_token, new_session_token, verify_password
+from alita.security import (
+    DUMMY_HASH,
+    hash_password,
+    hash_token,
+    new_session_token,
+    verify_password,
+)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -148,3 +160,110 @@ def logout(
 @router.get("/me")
 def me(principal: CurrentPrincipal, db: DbSession) -> dict[str, Any]:
     return me_payload(principal, db)
+
+
+# Failed setup-link attempts are counted in the login throttle table under a
+# reserved key that no real email can take (it has no "@"). Tokens carry 256
+# bits, so this only slows scripted noise; the limit is generous because a
+# whole hostel can share one address.
+SETUP_THROTTLE_KEY = "(account-setup)"
+SETUP_FAILURE_LIMIT = 50
+MIN_PASSWORD = 10
+LINK_UNUSABLE = (
+    "This setup link has expired or was already used. Ask your institution's "
+    "Alita admin for a new one."
+)
+
+
+class SetupCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=1, max_length=200)
+
+
+class SetupPassword(SetupCheck):
+    password: str = Field(min_length=MIN_PASSWORD, max_length=200)
+
+
+def _setup_target(
+    body: SetupCheck, request: Request, db: DbSession
+) -> tuple[Any, User, Institution]:
+    client = request.client.host if request.client else "unknown"
+    if throttle.pair_failures(db, SETUP_THROTTLE_KEY, client) >= SETUP_FAILURE_LIMIT:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Try again later."
+        )
+    row = roster.find_token(db, body.token)
+    user = db.get(User, row.user_id) if row else None
+    institution = db.get(Institution, row.institution_id) if row else None
+    member = (
+        db.scalar(
+            select(Membership.id).where(
+                Membership.user_id == row.user_id,
+                Membership.institution_id == row.institution_id,
+                Membership.status == "active",
+            )
+        )
+        if row
+        else None
+    )
+    if (
+        row is None
+        or user is None
+        or institution is None
+        or member is None
+        or user.status != "active"
+        or user.password_hash is not None
+    ):
+        throttle.record(db, SETUP_THROTTLE_KEY, client, succeeded=False)
+        db.commit()
+        raise HTTPException(status.HTTP_410_GONE, LINK_UNUSABLE)
+    return row, user, institution
+
+
+@router.post("/setup-password/check")
+def setup_check(body: SetupCheck, request: Request, db: DbSession) -> dict[str, str]:
+    """Tell the setup page whose account the link is for (no session needed)."""
+    _, user, institution = _setup_target(body, request, db)
+    return {
+        "email": user.email,
+        "display_name": user.display_name,
+        "institution": institution.name,
+    }
+
+
+@router.post("/setup-password")
+def setup_password(
+    body: SetupPassword, request: Request, db: DbSession
+) -> dict[str, bool]:
+    """Set the first password with a one-time link. The person then signs in
+    as usual; the link can't be used again."""
+    row, user, _ = _setup_target(body, request, db)
+    if body.password.strip().lower() == user.email:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Choose a password that isn't your email address.",
+        )
+    when = roster.now()
+    user.password_hash = hash_password(body.password)
+    row.used_at = when
+    # Any other outstanding link for this person dies with this one.
+    for other in db.scalars(
+        select(AccountSetupToken).where(
+            AccountSetupToken.user_id == user.id,
+            AccountSetupToken.id != row.id,
+            AccountSetupToken.used_at.is_(None),
+            AccountSetupToken.revoked_at.is_(None),
+        )
+    ):
+        other.revoked_at = when
+    audit.record(
+        db,
+        institution_id=row.institution_id,
+        actor_id=user.id,
+        action="account.setup_completed",
+        target_type="user",
+        target_id=user.id,
+        request_id=getattr(request.state, "request_id", None),
+    )
+    db.commit()
+    return {"ok": True}

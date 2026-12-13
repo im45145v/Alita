@@ -50,6 +50,10 @@ def _failures(db: Session, *conds: object) -> int:
     )
 
 
+def pair_failures(db: Session, email: str, client: str) -> int:
+    return _failures(db, LoginAttempt.email == email, LoginAttempt.client == client)
+
+
 def recent_failures(db: Session, emails: list[str]) -> dict[str, int]:
     if not emails:
         return {}

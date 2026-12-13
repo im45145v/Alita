@@ -36,6 +36,28 @@ subject)`, never email alone.
 - Require MFA according to approved risk policy for privileged roles and
   administrative operations; exact requirement remains unresolved.
 
+### Roster import and account setup links (built)
+
+- Only `members.manage` (institution admin) can import. Import grants
+  `student` or `faculty` only; admin roles are never granted in bulk.
+- Rows are planned before anything is written, and the import is all or
+  nothing. Course and section codes resolve only inside the admin's own
+  institution.
+- An email that already has an account outside the institution is refused,
+  so one tenant can't attach or take over another tenant's user. This tells
+  that admin the email exists elsewhere; accepted until SSO replaces
+  email-keyed accounts.
+- New accounts have no password. Each gets a 256-bit one-time setup token;
+  only its SHA-256 is stored, it expires after `SETUP_LINK_TTL_HOURS`
+  (default 7 days), it is single use, and using or reissuing one revokes the
+  others. The token sits in the URL fragment so it never reaches server logs
+  or a Referer header. Audit entries record that a link was issued or used,
+  never the token.
+- A setup link is never issued for an account that already has a password,
+  so an admin can't use one to take over an account in use.
+- Failed setup-link attempts are counted per client address (limit 50 in 15
+  minutes, generous for shared hostel networks).
+
 ### Token proposal
 
 Proposed browser/API model: short-lived signed access token (or server session)
