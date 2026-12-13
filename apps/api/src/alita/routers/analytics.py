@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
 from sqlalchemy import select
 
-from alita import agreement, audit, calibration, services
+from alita import agreement, audit, calibration, score_gap, services
 from alita.deps import DbSession, Principal, not_found, require
 from alita.models import Assignment, BlindMark, OrgUnit
 from alita.permissions import Perm
@@ -208,6 +208,9 @@ def agreement_report(
             for (p, m), n in sorted(engines.items())
         ],
         **agreement.report(filtered),
+        "gap_by_group": score_gap.report(
+            filtered, score_gap.load_facts(db, principal.institution_id, filtered)
+        ),
         "blind": _blind_section(
             request, db, principal, assignment_id, provider, model, rows
         ),
@@ -228,6 +231,15 @@ def agreement_report(
             "Someone who can still mark calibration items in this view sees the "
             "blind figures only once their own blind marks are in, and seeing "
             "them makes those blind marks final.",
+            "gap_by_group": "The same decisions grouped by course section, how "
+            "the viva was answered and viva accommodation. Mean gap is the AI's "
+            "mark minus the faculty decision as a share of the criterion's "
+            "maximum; within one band means the two marks fall in the same or "
+            "a neighbouring band. Groups with fewer than "
+            f"{score_gap.MIN_STUDENTS} students show no figures, and further "
+            "groups are hidden where their figures would let a hidden group's "
+            "be worked out. Blind marks are not used. A gap is a prompt to "
+            "look closer, not proof of bias.",
         },
     }
 
@@ -300,6 +312,41 @@ def blind_agreement_csv(
         media_type="text/csv; charset=utf-8",
         headers={
             "content-disposition": 'attachment; filename="ai-agreement-blind.csv"',
+            "cache-control": "no-store",
+        },
+    )
+
+
+@router.get("/agreement/gap.csv")
+def gap_by_group_csv(
+    request: Request,
+    db: DbSession,
+    principal: Annotated[Principal, Depends(require(Perm.ANALYTICS_COURSE))],
+    assignment_id: uuid.UUID | None = None,
+    provider: Filter = None,
+    model: Filter = None,
+) -> Response:
+    """One row per group of the gap-by-group view, with the same scope,
+    filters and small-group hiding as the report. No student names or ids."""
+    context, _, filtered = _scoped_rows(db, principal, assignment_id, provider, model)
+    gap = score_gap.report(
+        filtered, score_gap.load_facts(db, principal.institution_id, filtered)
+    )
+    body = score_gap.to_csv(gap)
+    audit.record(
+        db,
+        institution_id=principal.institution_id,
+        actor_id=principal.user_id,
+        action="analytics.gap_by_group_exported",
+        details={"decisions": len(filtered), **context["filters"]},
+        request_id=getattr(request.state, "request_id", None),
+    )
+    db.commit()
+    return Response(
+        content=body,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "content-disposition": 'attachment; filename="ai-gap-by-group.csv"',
             "cache-control": "no-store",
         },
     )
