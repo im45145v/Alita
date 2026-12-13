@@ -1,8 +1,10 @@
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  data: unknown;
+  constructor(status: number, message: string, data: unknown = null) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -10,6 +12,13 @@ function detailMessage(body: unknown, fallback: string): string {
   if (body && typeof body === "object" && "detail" in body) {
     const detail = (body as { detail: unknown }).detail;
     if (typeof detail === "string") return detail;
+    if (
+      detail &&
+      typeof detail === "object" &&
+      "message" in detail &&
+      typeof (detail as { message: unknown }).message === "string"
+    )
+      return (detail as { message: string }).message;
     if (Array.isArray(detail) && detail.length) {
       const first = detail[0] as { msg?: string; loc?: unknown[] };
       const field = Array.isArray(first.loc)
@@ -45,6 +54,7 @@ export async function api<T>(
     throw new ApiError(
       response.status,
       detailMessage(data, `Request failed (${response.status})`),
+      data,
     );
   }
   return data as T;

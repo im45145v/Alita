@@ -4,6 +4,7 @@ import { api, ApiError } from "./api";
 import { Loading } from "./components/ui";
 import AdminAudit from "./pages/AdminAudit";
 import AdminOverview from "./pages/AdminOverview";
+import AdminRoster from "./pages/AdminRoster";
 import AssignmentNew from "./pages/AssignmentNew";
 import FacultyAssignment from "./pages/FacultyAssignment";
 import FacultyHome from "./pages/FacultyHome";
@@ -11,6 +12,7 @@ import Login from "./pages/Login";
 import StudentAssignment from "./pages/StudentAssignment";
 import StudentHome from "./pages/StudentHome";
 import ReviewQueue from "./pages/ReviewQueue";
+import SetupPassword from "./pages/SetupPassword";
 import SubmissionReview from "./pages/SubmissionReview";
 import VideoViva from "./pages/VideoViva";
 import { match, navigate, useRoute } from "./router";
@@ -35,6 +37,9 @@ function navFor(me: Me): NavItem[] {
     items.push({ label: "Institution overview", path: "/", icon: "◔" });
     items.push({ label: "Audit trail", path: "/admin/audit", icon: "≣" });
   }
+  if (me.permissions.includes("members.manage")) {
+    items.push({ label: "Import roster", path: "/admin/roster", icon: "⇪" });
+  }
   return items;
 }
 
@@ -49,6 +54,8 @@ function Page({ me, route }: { me: Me; route: string }) {
   if (path === "/review" && isFaculty)
     return <ReviewQueue assignmentId={query.get("assignment")} />;
   if (route === "/admin/audit" && isAdmin) return <AdminAudit />;
+  if (route === "/admin/roster" && me.permissions.includes("members.manage"))
+    return <AdminRoster />;
   if ((params = match("/assignments/:id", route)))
     return isFaculty || isAdmin ? (
       <FacultyAssignment id={params.id} canManage={isFaculty} />
@@ -92,6 +99,18 @@ function App() {
     void loadMe();
   }, [loadMe]);
 
+  // A setup link works signed in or not: it is about a different account.
+  const setup = match("/setup-password/:token", route);
+  if (setup && setup.token !== "done")
+    return (
+      <SetupPassword
+        token={setup.token}
+        onDone={() => {
+          window.location.replace("#/");
+          void loadMe();
+        }}
+      />
+    );
   if (!checked) return <Loading label="Starting ALITA…" />;
   if (!me) return <Login onSignedIn={loadMe} />;
 
