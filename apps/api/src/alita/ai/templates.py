@@ -252,6 +252,30 @@ _OWNERSHIP = {
 }
 
 
+# Optional criterion faculty can add to any rubric with their own marks. It
+# is not part of any template, so template weights and totals are unchanged.
+# The viva asks which alternatives the student rejected and which idea was
+# their own; the report retriever looks for options weighed and tested.
+CREATIVITY_CRITERION: dict[str, Any] = {
+    "key": "creativity_original_thinking",
+    "name": "Creativity & original thinking",
+    "description": (
+        "Proposes ideas of the student's own, considers and rejects "
+        "alternatives for stated reasons, and goes beyond the standard answer."
+    ),
+    "evidence_source": "document",
+    "descriptors": {
+        "Exemplary": "An idea of their own, alternatives weighed and tested, "
+        "and a clear reason for the choice; defends it under probing.",
+        "Proficient": "Some original thinking with alternatives mentioned; "
+        "reasons partly stated.",
+        "Developing": "Mostly the standard answer; alternatives not explored.",
+        "Beginning": "No original idea or alternatives considered.",
+    },
+    "signals": [],
+}
+
+
 def _crit(base: dict[str, Any], marks: float, **overrides: Any) -> dict[str, Any]:
     return {**base, "max_marks": marks, **overrides}
 

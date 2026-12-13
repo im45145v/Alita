@@ -35,7 +35,12 @@ class AIEngine(Protocol):
 
     def build_profile(self, chunks: list[ChunkIn]) -> dict[str, Any]: ...
 
-    def plan_viva(self, profile: dict[str, Any]) -> list[dict[str, Any]]: ...
+    def plan_viva(
+        self,
+        profile: dict[str, Any],
+        criteria: list[CriterionIn] | None = None,
+        chunks: list[ChunkIn] | None = None,
+    ) -> list[dict[str, Any]]: ...
 
     def next_question(
         self,
@@ -71,8 +76,13 @@ class HeuristicEngine:
     def build_profile(self, chunks: list[ChunkIn]) -> dict[str, Any]:
         return heuristic.build_profile(chunks)
 
-    def plan_viva(self, profile: dict[str, Any]) -> list[dict[str, Any]]:
-        return heuristic.plan_viva(profile)
+    def plan_viva(
+        self,
+        profile: dict[str, Any],
+        criteria: list[CriterionIn] | None = None,
+        chunks: list[ChunkIn] | None = None,
+    ) -> list[dict[str, Any]]:
+        return heuristic.plan_viva(profile, criteria, chunks)
 
     def next_question(
         self,
