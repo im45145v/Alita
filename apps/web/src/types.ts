@@ -1,3 +1,5 @@
+import type { Accommodation, AppliedAccommodation } from "./accommodations";
+
 export interface Me {
   user: { id: string; email: string; display_name: string };
   institution: { id: string; name: string; slug: string };
@@ -127,6 +129,8 @@ export interface EvaluationRun {
   integrity: {
     risk: "low" | "medium" | "high";
     flags: IntegrityFlag[];
+    /** Not signals: for example an accommodation set by course staff. */
+    notes?: { code: string; message: string }[];
     disclaimer: string;
     viva?: Record<string, unknown>;
   };
@@ -174,6 +178,8 @@ export interface TranscriptSegment {
 
 export interface TurnMediaMeta {
   mode: string;
+  /** The accommodation that applied to this answer, if any. */
+  accommodation?: AppliedAccommodation | null;
   content_type?: string;
   size_bytes?: number;
   sha256?: string;
@@ -313,6 +319,8 @@ export interface Interview {
   recording_notice?: RecordingNotice;
   /** Staff only: answer-level viva signals, computed on the server. */
   review_flags?: VivaFlag[] | null;
+  /** Extra time and typed answers for this student, set by course staff. */
+  accommodation?: Accommodation;
 }
 
 export interface VivaFlag {
@@ -371,6 +379,8 @@ export interface SubmissionDetail extends SubmissionSummary {
   }[];
   interview: Interview | null;
   result: ResultView | null;
+  /** The student sees what applies; staff also see the note. */
+  accommodation?: Accommodation | null;
   profile?: ProjectProfile;
   evaluation?: EvaluationRun | null;
   engine?: { name: string; label: string };
@@ -440,4 +450,15 @@ export interface ReviewQueue {
   waiting_on_student: QueueRow[];
   sort?: "priority" | "viva_flags";
   order: string[];
+}
+
+export interface CourseAccommodations {
+  course: { id: string; code: string; name: string };
+  time_multipliers: number[];
+  students: {
+    student: { id: string; name: string; email: string };
+    accommodation: Accommodation | null;
+    /** The viewer is this student; staff never set their own. */
+    is_self?: boolean;
+  }[];
 }

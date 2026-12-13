@@ -393,6 +393,21 @@ authorization evidence from request bodies.
   `institutions.configuration.aol` (`meets_at`, `exceeds_at`; defaults 60 and
   80).
 
+## Viva accommodations (built)
+
+- `viva_accommodations` (migration `0013_viva_accommodations`): one row per
+  student per course (unique on `(course_id, student_id)`), set by course
+  faculty or an institution admin. `time_multiplier` (1.0, 1.25, 1.5 or 2.0
+  of the answer cap), `typed_allowed`, `staff_note` (staff only, never sent
+  to the student or written to the audit log), `updated_by`, timestamps.
+  `course_id` has a composite tenant key to `organization_units` (listed in
+  `TENANT_REFERENCES`); the table is in `rls.TENANT_TABLES` with a
+  `tenant_isolation` policy. These are settings, not evidence: `alita_app`
+  may update and delete rows, every change is an `accommodation.set` or
+  `accommodation.removed` audit event, and each viva answer copies the
+  accommodation that applied into its append-only turn meta
+  (`media.accommodation`).
+
 ## Tenant isolation and RLS
 
 Proposed shared-database controls:

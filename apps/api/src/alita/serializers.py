@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from alita import retention, services, viva_review
+from alita import accommodations, retention, services, viva_review
 from alita.models import (
     Assignment,
     Document,
@@ -235,6 +235,11 @@ def interview(db: Session, i: Interview, include_analysis: bool) -> dict[str, An
         "plan": i.plan if include_analysis else None,
         "media": _interview_media(i.media or {}, include_analysis),
         "open_question": _open_question(i, rows),
+        # Extra time and typed answers set by course staff, looked up on the
+        # server. Never includes the staff note.
+        "accommodation": accommodations.student_view(
+            accommodations.for_interview(db, i)
+        ),
         "turns": turns_for(rows, include_analysis, deleted),
         # Staff only: answer-level integrity signals to jump between.
         "review_flags": viva_review.flags_by_interview(

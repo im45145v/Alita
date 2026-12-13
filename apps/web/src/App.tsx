@@ -93,7 +93,11 @@ function Page({ me, route }: { me: Me; route: string }) {
     return <AdminRoster />;
   if ((params = match("/assignments/:id", route)))
     return isFaculty || isAdmin ? (
-      <FacultyAssignment id={params.id} canManage={isFaculty} />
+      <FacultyAssignment
+        id={params.id}
+        canManage={isFaculty}
+        canAccommodate={me.permissions.includes("accommodations.manage")}
+      />
     ) : (
       <StudentAssignment id={params.id} />
     );

@@ -5,7 +5,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, s
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from alita import audit, calibration, serializers, services
+from alita import accommodations, audit, calibration, serializers, services
 from alita.ai.provider import get_engine as get_ai
 from alita.config import settings
 from alita.deps import CurrentPrincipal, DbSession, not_found
@@ -102,6 +102,16 @@ def get_submission(
         else None,
         "result": serializers.result(services.result_for(db, submission.id)),
     }
+    # Viva accommodations for this student in this course. The student sees
+    # only what applies to them; the staff note is for staff only.
+    accommodation = accommodations.for_student(
+        db, submission.institution_id, assignment.course_id, submission.student_id
+    )
+    data["accommodation"] = (
+        accommodations.staff_view(accommodation)
+        if staff
+        else accommodations.student_view(accommodation)
+    )
     if staff:
         # AI recommendations are staff-only until a human releases a result.
         run = services.latest_run(db, submission.id)
@@ -401,7 +411,11 @@ def answer(
         raise not_found()
     from alita.routers.viva_media import viva_mode
 
-    if viva_mode(db, interview) == "video_only":
+    # An accommodation set by course staff allows typed answers without a
+    # reason, even on a video-only assessment. Looked up on the server.
+    accommodation = accommodations.for_interview(db, interview)
+    typed_ok = bool(accommodation and accommodation.typed_allowed)
+    if viva_mode(db, interview) == "video_only" and not typed_ok:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             "This assessment requires recorded video answers. If your camera "
@@ -419,6 +433,21 @@ def answer(
         raise HTTPException(
             status.HTTP_409_CONFLICT, "This question is no longer open; reload the viva"
         )
+    media: dict[str, Any] = {
+        "mode": "typed",
+        "fallback_reason": body.fallback_reason.strip(),
+    }
+    snapshot = accommodations.applied(accommodation)
+    if snapshot:
+        media["accommodation"] = snapshot
+        if typed_ok:
+            media["fallback_reason"] = "accommodation"
+            if question is not None:
+                media.update(
+                    accommodations.typed_answer_timing(
+                        accommodation, question.created_at, services.now()
+                    )
+                )
     services.answer_interview(
         db,
         principal,
@@ -426,7 +455,7 @@ def answer(
         body.content.strip(),
         get_ai(),
         _rid(request),
-        media={"mode": "typed", "fallback_reason": body.fallback_reason.strip()},
+        media=media,
     )
     db.commit()
     return serializers.interview(db, interview, include_analysis=False)

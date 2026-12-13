@@ -22,6 +22,7 @@ class Perm(StrEnum):
     EVALUATION_OVERRIDE = "evaluation.override"
     RESULT_RELEASE = "result.release"
     RESULT_VIEW_OWN = "result.view_own"
+    ACCOMMODATIONS_MANAGE = "accommodations.manage"
 
 
 ROLE_PERMISSIONS: dict[str, frozenset[Perm]] = {
@@ -35,6 +36,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Perm]] = {
             Perm.ANALYTICS_COURSE,
             Perm.ASSIGNMENT_VIEW_ALL,
             Perm.LEARNING_GOALS_MANAGE,
+            Perm.ACCOMMODATIONS_MANAGE,
         }
     ),
     "faculty": frozenset(
@@ -47,6 +49,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Perm]] = {
             Perm.SUBMISSION_REVIEW,
             Perm.EVALUATION_OVERRIDE,
             Perm.RESULT_RELEASE,
+            Perm.ACCOMMODATIONS_MANAGE,
         }
     ),
     "student": frozenset(

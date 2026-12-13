@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../api";
 import CalibrationSetCard from "../components/CalibrationSetCard";
+import AccommodationsPanel from "../components/AccommodationsPanel";
 import {
   Badge,
   Card,
@@ -144,18 +145,20 @@ export function AnalyticsView({ data }: { data: Analytics }) {
 export default function FacultyAssignment({
   id,
   canManage,
+  canAccommodate = false,
 }: {
   id: string;
   canManage: boolean;
+  canAccommodate?: boolean;
 }) {
   const { data: a, error, reload } = useApi<Assignment>(`/assignments/${id}`);
   const { data: roster } = useApi<RosterRow[]>(
     `/assignments/${id}/submissions`,
   );
   const { data: analytics } = useApi<Analytics>(`/assignments/${id}/analytics`);
-  const [tab, setTab] = useState<"submissions" | "rubric" | "analytics">(
-    "submissions",
-  );
+  const [tab, setTab] = useState<
+    "submissions" | "rubric" | "analytics" | "accommodations"
+  >("submissions");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -226,7 +229,16 @@ export default function FacultyAssignment({
       />
       <ErrorNote message={actionError} />
       <div className="tabs" role="tablist">
-        {(["submissions", "rubric", "analytics"] as const).map((t) => (
+        {(
+          [
+            "submissions",
+            "rubric",
+            "analytics",
+            ...(canAccommodate && a.course?.id
+              ? (["accommodations"] as const)
+              : []),
+          ] as const
+        ).map((t) => (
           <button
             key={t}
             role="tab"
@@ -349,6 +361,9 @@ export default function FacultyAssignment({
         (analytics ? <AnalyticsView data={analytics} /> : <Loading />)}
       {tab === "analytics" && canManage && a.status !== "draft" && (
         <CalibrationSetCard assignmentId={a.id} />
+      )}
+      {tab === "accommodations" && a.course?.id && (
+        <AccommodationsPanel courseId={a.course.id} />
       )}
     </>
   );

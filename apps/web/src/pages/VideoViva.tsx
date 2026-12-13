@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../api";
+import AccommodationNotice from "../components/AccommodationNotice";
 import { Badge, ErrorNote, Loading, PageHeader } from "../components/ui";
 import { useApi } from "../hooks";
 import {
@@ -225,16 +226,24 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
     speak(question);
   }, [phase, question, voiceOn, speak]);
 
+  // The server's answer limit for this student: extra time set by course
+  // staff is applied (and enforced) on the server.
+  const answerLimit =
+    interview?.accommodation?.max_answer_seconds ??
+    caps?.max_answer_seconds ??
+    null;
+  const typedAllowed = Boolean(interview?.accommodation?.typed_allowed);
+
   // Recording timer + hard stop at the time limit.
   useEffect(() => {
     if (phase !== "recording") return;
     const id = window.setInterval(() => {
       const sec = (Date.now() - startedRef.current) / 1000;
       setElapsed(sec);
-      if (caps && sec >= caps.max_answer_seconds) recorderRef.current?.stop();
+      if (answerLimit && sec >= answerLimit) recorderRef.current?.stop();
     }, 250);
     return () => window.clearInterval(id);
-  }, [phase, caps]);
+  }, [phase, answerLimit]);
 
   useEffect(() => {
     if (phase !== "recording") return;
@@ -407,7 +416,8 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
         await api<Interview>(`/interviews/${interview.id}/answers`, {
           body: {
             content: typed,
-            fallback_reason: reason,
+            // With a typed-answers accommodation no reason is needed.
+            ...(typedAllowed ? {} : { fallback_reason: reason }),
             question_sequence: interview.open_question?.sequence,
           },
         }),
@@ -432,12 +442,38 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
     : browserStt
       ? "Browser speech recognition · on this device"
       : "No speech-to-text available — use the typed option";
-  const limit = caps?.max_answer_seconds ?? 180;
+  const limit = answerLimit ?? 180;
 
   const code = interview.open_question?.check_code ?? null;
   const spokenCode = code ? code.split("").join(" ") : "";
   const videoOnly = sub?.assignment.viva_mode === "video_only";
-  const typedFallback = done ? null : videoOnly ? (
+  const typedFallback = done ? null : typedAllowed ? (
+    <details
+      className="fallback"
+      open={fallbackOpen}
+      onToggle={(e) => setFallbackOpen((e.target as HTMLDetailsElement).open)}
+    >
+      <summary>Type this answer instead</summary>
+      <p className="muted" data-testid="typed-accommodation-note">
+        Your course staff have allowed you to type your answers. You do not need
+        to give a reason.
+      </p>
+      <textarea
+        rows={4}
+        value={typed}
+        onChange={(e) => setTyped(e.target.value)}
+        placeholder="Type your answer to the current question…"
+        aria-label="Typed answer"
+      />
+      <button
+        className="btn btn-secondary"
+        disabled={!typed.trim() || phase === "uploading" || !question}
+        onClick={() => void sendTyped()}
+      >
+        Submit typed answer
+      </button>
+    </details>
+  ) : videoOnly ? (
     <p className="muted fallback" data-testid="video-only-note">
       This assessment requires recorded video answers. If your camera or
       microphone cannot work, contact your faculty before continuing.
@@ -535,6 +571,7 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
               This viva is recorded. It is required and cannot be skipped; if
               you leave, you will resume at the same question.
             </p>
+            <AccommodationNotice accommodation={interview.accommodation} />
             <ol className="checklist">
               <li className={stream ? "ok" : ""}>
                 <span className="tick">{stream ? "✓" : "1"}</span>

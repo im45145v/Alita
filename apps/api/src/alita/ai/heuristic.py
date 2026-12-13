@@ -728,6 +728,13 @@ def summarise_viva(turns: list[TurnIn]) -> dict[str, Any]:
     modes = Counter(
         str((t.meta.get("media") or {}).get("mode", "typed")) for t in answers
     )
+    # Answers given under a per-student accommodation set by course staff
+    # (extra time, typed answers allowed). Shown to faculty, never flagged.
+    accommodated = [
+        (t.meta.get("media") or {}).get("accommodation")
+        for t in answers
+        if (t.meta.get("media") or {}).get("accommodation")
+    ]
     return {
         "answers": len(analyses),
         "video_answers": modes.get("video", 0),
@@ -737,6 +744,8 @@ def summarise_viva(turns: list[TurnIn]) -> dict[str, Any]:
         "thin_answers": thin,
         "flag_counts": dict(flags),
         "ownership_signal": band(spec),
+        "accommodated_answers": len(accommodated),
+        "accommodation": accommodated[-1] if accommodated else None,
     }
 
 
@@ -1188,7 +1197,7 @@ def assess_integrity(
             ),
             "long_delay_before_answer": (
                 "low",
-                "{n} answer(s) were recorded more than 10 minutes after the "
+                "{n} answer(s) were given more than 10 minutes after the "
                 "question was shown (time to prepare or consult).",
             ),
             "transcript_from_browser": (
@@ -1222,6 +1231,24 @@ def assess_integrity(
                     "own specifics.",
                 }
             )
+    notes: list[dict[str, Any]] = []
+    if has_viva and int(viva.get("accommodated_answers") or 0):
+        acc = viva.get("accommodation") or {}
+        parts = []
+        mult = float(acc.get("time_multiplier") or 1.0)
+        if mult != 1.0:
+            parts.append(f"{mult:g}x time on each answer")
+        if acc.get("typed_allowed"):
+            parts.append("typed answers allowed without a reason")
+        notes.append(
+            {
+                "code": "accommodation_applied",
+                "message": f"{viva['accommodated_answers']} answer(s) were given "
+                "under an accommodation set by course staff"
+                + (f" ({'; '.join(parts)})" if parts else "")
+                + ". This is not an integrity signal.",
+            }
+        )
     severities = {f["severity"] for f in flags}
     risk = (
         "high"
@@ -1231,6 +1258,7 @@ def assess_integrity(
     return {
         "risk": risk,
         "flags": flags,
+        "notes": notes,
         "disclaimer": "Signals for human review only. ALITA never makes a "
         "misconduct finding.",
     }
