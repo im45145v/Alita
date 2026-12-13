@@ -33,7 +33,7 @@ packaging hypotheses, risks, and next priorities).
 | AI agreement      | Faculty (their own courses) and institution admins (whole institution) see how far the AI's recommended marks agree with the marks faculty confirmed or chose: within 10% of the maximum, exact matches, mean and signed difference (is the AI too generous or too harsh, and on which criterion), override rate and quadratic weighted kappa, overall, per criterion and per AI engine, filterable by assessment and engine. A CSV export has one row per decision with no student names or reasons.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | Institution admin | Cohort analytics (criterion averages, distribution, risk mix, faculty override rate), an append-only audit trail, and **roster import**: upload a CSV of students and faculty, see row by row what will happen (new account, enrolment, no change, error), then import all or nothing. New people get a one-time link to set their password (7 days, single use, only the hash is stored); existing people are enrolled without a new link. Where the institution has single sign-on set up, people can sign in with their institution account instead.                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | AoL evidence      | Admins define programme **learning goals** (for example LG2 Analytical thinking) and tick which rubric criteria evidence each one. The **assurance-of-learning report** shows, per goal and per course and term, how many students were assessed, their mean attainment and the share below, meeting and exceeding expectations (thresholds per institution, default 60% and 80% of maximum marks), from **released results only**. CSV export with anonymised counts only. Mapping never changes a published rubric or its content hash. Faculty see each criterion's goals on the rubric.                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| Audit             | Sign-ins, assessment/rubric publication, uploads (with file hashes), viva start/finish, every AI run, overrides and releases. Free text is never logged. PostgreSQL triggers make evidence tables append-only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Audit             | Sign-ins, assessment/rubric publication, uploads (with file hashes), viva start/finish, every AI run, overrides and releases. Free text is never logged. PostgreSQL triggers make evidence tables append-only. Optional PostgreSQL row-level security makes the database return only the signed-in institution's rows.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 ### Video viva engines: free and local only
 
@@ -185,6 +185,64 @@ python e2e/make_voice_fixtures.py --voice $MODEL_DIR/piper/en_US-lessac-medium.o
 python e2e/happy_path.py --chrome /path/to/chrome --out ../alita-demo
 ```
 
+### Database row-level security (optional)
+
+Every query is already filtered by institution in application code. You can
+also have PostgreSQL enforce it, so a query that forgets the filter still
+returns only the signed-in institution's rows and can't write another's.
+It is off by default; nothing changes until you do both steps below.
+
+Migration `0010_row_level_security` turns on row-level security for every
+table with an `institution_id` and creates the role `alita_app` (no login, no
+password) if the migrating role may create roles. `alita_app` owns nothing
+and can't change the schema; it may only add and read audit and other
+evidence rows, only read sign-in providers, and only change its own
+institution's settings. The table owner, which runs migrations, is not
+affected.
+
+1. Give the role a login (or make your own login role a member of it):
+
+   ```sql
+   ALTER ROLE alita_app WITH LOGIN PASSWORD 'choose-a-strong-one';
+   ```
+
+   If the migration said it could not create the role, create it as an
+   administrator with
+   `CREATE ROLE alita_app NOLOGIN NOSUPERUSER NOBYPASSRLS;` and run
+   `alembic downgrade 0009_background_jobs && alembic upgrade head` to grant it
+   its privileges.
+
+2. Run the API as that role with the tenant context switched on, and keep
+   the owner's URL for migrations, the demo seed and `python -m alita.sso`:
+
+   ```sh
+   DB_RLS=true
+   DATABASE_URL=postgresql+psycopg://alita_app:...@db:5432/alita
+   MIGRATION_DATABASE_URL=postgresql+psycopg://alita:...@db:5432/alita
+   ```
+
+   The container's `start.sh` uses `MIGRATION_DATABASE_URL` for migrations
+   and the seed when it is set. With Docker Compose, put `DB_RLS=true` and
+   `API_DATABASE_URL` (the `alita_app` URL) in `.env` instead (see
+   `.env.example`): migrations and the seed keep the owner's `DATABASE_URL`,
+   and the API and worker switch to `API_DATABASE_URL`. Run `python -m alita.sso` with
+   `DATABASE_URL` set to the owner's URL; `alita_app` can't change providers.
+
+3. If you use the background worker (`JOB_MODE=queue`), run it the same way
+   as the API: `DB_RLS=true` and `DATABASE_URL` for `alita_app`, never the
+   owner. Docker Compose's `worker` service takes the same `DB_RLS` and
+   `API_DATABASE_URL` from `.env`. The worker claims each job through a
+   narrow database function that returns only the job's id and institution,
+   then works on that one institution's rows only. Without `DB_RLS=true`
+   the worker still scopes each job, but run both together anyway so its
+   startup check runs.
+
+At startup the API and the worker log `rls_enforced`, or `rls_not_enforced` with the
+reason (for example, connected as a superuser or as the table owner, who
+bypass row-level security). Set both steps together: `DB_RLS=true` while
+connected as the owner enforces nothing, and connecting as `alita_app`
+without `DB_RLS=true` shows no data at all.
+
 ## Quality checks
 
 ```sh
@@ -194,10 +252,16 @@ ruff check apps/api/src apps/api/tests
 ruff format --check apps/api/src apps/api/tests
 (cd apps/api && mypy src)                      # strict config lives in apps/api
 pytest apps/api/tests                          # API flow, video viva, isolation, auth, engine
-# Optional, on an empty Postgres DB: the tenant keys through the real
-# migrations, and concurrent job-queue workers never claiming the same job
+# Optional, on an empty Postgres DB: the tenant keys and row-level security
+# through the real migrations, and concurrent job-queue workers never
+# claiming the same job (the role needs CREATEROLE or superuser)
 ALITA_TEST_PG_URL=postgresql+psycopg://alita:alita_local_dev@127.0.0.1:5432/alita_test \
-  pytest apps/api/tests/test_tenancy_postgres.py apps/api/tests/test_jobs_postgres.py
+  pytest apps/api/tests/test_tenancy_postgres.py apps/api/tests/test_rls_postgres.py \
+  apps/api/tests/test_jobs_postgres.py
+# Optional: the whole API suite (worker included) on Postgres, with the API
+# and the worker acting as alita_app
+ALITA_TEST_RLS_PG_URL=postgresql+psycopg://alita:...@127.0.0.1:5432/alita_rls \
+  pytest apps/api/tests
 ```
 
 Backend tests run against SQLite so CI needs no database, and inject a fake
@@ -211,7 +275,7 @@ against PostgreSQL 16 with pgvector.
 This is a credible MVP, not a production deployment. Known gaps:
 
 - **SSO:** institution sign-in with OpenID Connect works for people already on the roster (see [Institution sign-in](#institution-sign-in-openid-connect)). It has been tested against a local test provider, not yet against Google Workspace or Microsoft Entra themselves. No SAML, no MFA, no self-service password reset, and institutions can't yet require SSO instead of passwords. Providers are added by the platform operator from the command line, not by institution admins. Imported accounts also get a setup link that the admin copies and sends; Alita does not email it yet. An email that already has an account at another institution can't be imported (emails are global and login picks one institution), and the import error tells that admin the email is in use elsewhere.
-- **RLS:** tenant isolation is enforced in application code and covered by tests. Composite tenant foreign keys make the database refuse any row that points at another institution's record. PostgreSQL row-level security and a separate least-privilege DB role are designed but not applied.
+- **RLS:** tenant isolation is enforced in application code and covered by tests. Composite tenant foreign keys make the database refuse any row that points at another institution's record. PostgreSQL row-level security with the least-privilege role `alita_app` is built but opt-in (see [Database row-level security](#database-row-level-security-optional)); CI runs on SQLite, so the policies are only tested when a PostgreSQL URL is given. It guards against application bugs, not against SQL injection or a compromised API process, which could set the tenant setting itself. The global `users` and `login_attempts` tables are not covered. The background worker also runs as `alita_app`: two narrow `SECURITY DEFINER` functions let it claim a job and find abandoned ones across institutions, and everything else it does is scoped to the job's institution.
 - **Storage:** files go to local disk behind an `ObjectStore` interface. S3-compatible storage, signed URLs, malware scanning and retention/deletion jobs are not built. Scanned PDFs need OCR, which is not supported yet.
 - **AI:** the default engine is heuristic. LLM scoring is optional, only for self-hosted endpoints, and has not been calibrated against faculty marks. The AI agreement report now measures agreement on whatever decisions exist, but the demo seed has none and no calibration set of about 100 faculty-graded projects has been collected yet. Agreement is measured against the marks faculty saw next to the AI's, so it can be inflated by anchoring; a blind second marking is not built. No embeddings or RAG yet (pgvector is installed but unused).
 - **Video viva:** recorded, turn-by-turn, not a live two-way call (LiveKit stays deferred, see ADR 0004). No identity verification (face matching against an ID photo) and no proctoring score. Face presence uses a classic Haar detector that misses side profiles and poor lighting, so it is a prompt to watch the clip, not evidence. STT is English-only (`base.en`); Hinglish and strong accents will transcribe less accurately. Recordings have no retention or deletion schedule yet. Transcription runs inline by default; the optional PostgreSQL-backed worker queue (`JOB_MODE=queue`) has retries and stale-job recovery but no metrics, priorities or per-institution fairness yet, and old job rows are never purged.

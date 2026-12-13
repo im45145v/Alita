@@ -75,3 +75,8 @@ deployment promise is one database and one API image.
   `api_storage` volume today, object storage later).
 - Evaluation at the end of the viva also runs in the worker in queue mode,
   since it follows the last answer; document ingestion is still inline.
+- With PostgreSQL row-level security (migration 0010) the worker connects
+  as the least-privilege role `alita_app`. It claims jobs and finds abandoned
+  ones through two `SECURITY DEFINER` functions that return only a job's id
+  and institution, then scopes its session to that institution for the rest
+  of the job (docs/security/security-architecture.md).

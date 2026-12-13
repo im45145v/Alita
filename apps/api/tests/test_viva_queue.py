@@ -51,7 +51,10 @@ def _drain(factory: sessionmaker[Session], now: datetime | None = None) -> int:
 
 
 def test_queue_mode_viva_end_to_end(
-    login: Any, queue_mode: FakeSTT, session_factory: sessionmaker[Session]
+    login: Any,
+    queue_mode: FakeSTT,
+    session_factory: sessionmaker[Session],
+    worker_factory: sessionmaker[Session],
 ) -> None:
     faculty, student, ctx = _start(login)
     interview = ctx["interview"]
@@ -82,7 +85,7 @@ def test_queue_mode_viva_end_to_end(
     assert faculty.get(f"/api/v1/interviews/{iid}").status_code == 404
     assert _poll(student, iid)["media"]["processing"] is not None
 
-    assert _drain(session_factory) == 1
+    assert _drain(worker_factory) == 1
     interview = _poll(student, iid)
     assert interview["media"]["processing"] is None
     outcome = interview["media"]["answer_outcome"]
@@ -99,7 +102,7 @@ def test_queue_mode_viva_end_to_end(
 
     while interview["state"] == "in_progress":
         assert _answer(student, interview).status_code == 202
-        assert _drain(session_factory) == 1
+        assert _drain(worker_factory) == 1
         interview = _poll(student, iid)
     assert interview["state"] == "completed"
 
@@ -118,7 +121,10 @@ def test_queue_mode_viva_end_to_end(
 
 
 def test_queue_mode_no_speech_asks_to_record_again(
-    login: Any, queue_mode: FakeSTT, session_factory: sessionmaker[Session]
+    login: Any,
+    queue_mode: FakeSTT,
+    session_factory: sessionmaker[Session],
+    worker_factory: sessionmaker[Session],
 ) -> None:
     faculty, student, ctx = _start(login)
     interview = ctx["interview"]
@@ -127,7 +133,7 @@ def test_queue_mode_no_speech_asks_to_record_again(
     queue_mode.queue = ["", ""]
 
     assert _answer(student, interview).status_code == 202
-    _drain(session_factory)
+    _drain(worker_factory)
     polled = _poll(student, iid)
     outcome = polled["media"]["answer_outcome"]
     assert outcome["status"] == "no_speech" and "could not hear" in outcome["message"]
@@ -140,14 +146,17 @@ def test_queue_mode_no_speech_asks_to_record_again(
         assert not get_store().path(job.payload["storage_key"]).exists()
 
     assert _answer(student, interview).status_code == 202
-    _drain(session_factory)
+    _drain(worker_factory)
     polled = _poll(student, iid)
     assert polled["media"]["answer_outcome"]["status"] == "accepted"
     assert polled["turns"][-2]["content"].startswith("[No speech detected")
 
 
 def test_queue_mode_without_any_transcript_offers_typed_answer(
-    login: Any, queue_mode: FakeSTT, session_factory: sessionmaker[Session]
+    login: Any,
+    queue_mode: FakeSTT,
+    session_factory: sessionmaker[Session],
+    worker_factory: sessionmaker[Session],
 ) -> None:
     stt.set_stt(None)
     _, student, ctx = _start(login)
@@ -155,7 +164,7 @@ def test_queue_mode_without_any_transcript_offers_typed_answer(
     iid = interview["id"]
     _check(student, iid)
     assert _answer(student, interview).status_code == 202
-    _drain(session_factory)
+    _drain(worker_factory)
     polled = _poll(student, iid)
     assert polled["media"]["answer_outcome"]["status"] == "no_stt"
     assert "typed" in polled["media"]["answer_outcome"]["message"]
@@ -173,7 +182,10 @@ class CrashingSTT(FakeSTT):
 
 
 def test_queue_mode_failure_retries_then_returns_the_question(
-    login: Any, queue_mode: FakeSTT, session_factory: sessionmaker[Session]
+    login: Any,
+    queue_mode: FakeSTT,
+    session_factory: sessionmaker[Session],
+    worker_factory: sessionmaker[Session],
 ) -> None:
     stt.set_stt(CrashingSTT())
     _, student, ctx = _start(login)
@@ -182,7 +194,7 @@ def test_queue_mode_failure_retries_then_returns_the_question(
     _check(student, iid)
     assert _answer(student, interview).status_code == 202
 
-    _drain(session_factory)  # attempt 1 fails, job backs off
+    _drain(worker_factory)  # attempt 1 fails, job backs off
     assert _poll(student, iid)["media"]["processing"] is not None
     with session_factory() as db:
         job = db.scalars(select(BackgroundJob)).one()
@@ -192,7 +204,7 @@ def test_queue_mode_failure_retries_then_returns_the_question(
 
     # Later attempts run once their backoff has passed; then it gives up.
     soon = datetime.now(UTC) + timedelta(hours=1)
-    _drain(session_factory, now=soon)
+    _drain(worker_factory, now=soon)
     polled = _poll(student, iid)
     assert polled["media"]["processing"] is None
     outcome = polled["media"]["answer_outcome"]
@@ -220,7 +232,7 @@ def test_queue_mode_failure_retries_then_returns_the_question(
     # The student can answer again and the viva carries on.
     stt.set_stt(queue_mode)
     assert _answer(student, interview).status_code == 202
-    _drain(session_factory, now=soon)
+    _drain(worker_factory, now=soon)
     assert _poll(student, iid)["media"]["answer_outcome"]["status"] == "accepted"
 
 
@@ -228,6 +240,7 @@ def test_device_check_locks_the_interview_it_rewrites(
     login: Any,
     queue_mode: FakeSTT,
     session_factory: sessionmaker[Session],
+    worker_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """interviews.media is rewritten whole and the worker changes it at the
@@ -251,7 +264,7 @@ def test_device_check_locks_the_interview_it_rewrites(
     _check(student, iid)  # reload during processing
     assert locked == [uuid.UUID(iid)]
     assert _poll(student, iid)["media"]["processing"] is not None
-    assert _drain(session_factory) == 1
+    assert _drain(worker_factory) == 1
     _check(student, iid)
     polled = _poll(student, iid)
     assert polled["media"]["processing"] is None

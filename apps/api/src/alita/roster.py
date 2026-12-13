@@ -36,7 +36,7 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from alita import oidc
+from alita import oidc, rls
 from alita.config import settings
 from alita.models import (
     AccountSetupToken,
@@ -423,10 +423,11 @@ def find_token(db: Session, token: str) -> AccountSetupToken | None:
     """A usable (unused, unrevoked, unexpired) setup token, else None."""
     if not token or len(token) > 200:
         return None
+    token_hash = hash_token(token)
+    # Under row-level security only the row with this hash is visible.
+    rls.bind(db, setup_token_hash=token_hash)
     row = db.scalar(
-        select(AccountSetupToken).where(
-            AccountSetupToken.token_hash == hash_token(token)
-        )
+        select(AccountSetupToken).where(AccountSetupToken.token_hash == token_hash)
     )
     if row is None or row.used_at is not None or row.revoked_at is not None:
         return None

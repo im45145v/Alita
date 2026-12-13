@@ -13,6 +13,7 @@ COPY --chown=10001:10001 src ./src
 COPY --chown=10001:10001 alembic.ini ./
 COPY --chown=10001:10001 alembic ./alembic
 COPY --chown=10001:10001 start.sh ./start.sh
+COPY --chown=10001:10001 worker.sh ./worker.sh
 # INSTALL_MEDIA=false builds a slimmer image without local speech engines.
 ARG INSTALL_MEDIA=true
 RUN if [ "$INSTALL_MEDIA" = "true" ]; then EXTRAS="dev,media"; else EXTRAS="dev"; fi \

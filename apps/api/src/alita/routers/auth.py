@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from alita import audit, oidc, roster, throttle
+from alita import audit, oidc, rls, roster, throttle
 from alita.config import settings
 from alita.deps import SESSION_COOKIE, CurrentPrincipal, DbSession
 from alita.models import (
@@ -85,6 +85,10 @@ def login(
         )
     user = db.scalar(select(User).where(User.email == email))
     valid = verify_password(body.password, user.password_hash if user else DUMMY_HASH)
+    if user and valid:
+        # The password is proven: this person may see their own memberships
+        # in every institution (row-level security), nothing else yet.
+        rls.bind(db, user_id=user.id)
     membership = (
         db.scalar(
             select(Membership)
@@ -108,6 +112,7 @@ def login(
         db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
     throttle.record(db, email, client, succeeded=True)
+    rls.bind(db, institution_id=membership.institution_id)
     start_session(db, request, response, user.id, membership.institution_id)
     audit.record(
         db,
@@ -205,6 +210,10 @@ def _setup_target(
             status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Try again later."
         )
     row = roster.find_token(db, body.token)
+    if row is not None:
+        # Holding the link proves who it is for: scope to that person and
+        # the institution that issued it.
+        rls.bind(db, institution_id=row.institution_id, user_id=row.user_id)
     user = db.get(User, row.user_id) if row else None
     institution = db.get(Institution, row.institution_id) if row else None
     member = (

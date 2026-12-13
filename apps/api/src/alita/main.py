@@ -1,5 +1,7 @@
 import logging
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
 from fastapi import FastAPI
@@ -8,8 +10,10 @@ from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
 
+from alita import rls
 from alita.ai.provider import get_engine as get_ai
 from alita.config import settings
+from alita.database import get_engine
 from alita.health import router as health_router
 from alita.logging_config import configure_logging
 from alita.routers.admin import router as admin_router
@@ -24,7 +28,32 @@ from alita.routers.viva_media import router as viva_media_router
 
 configure_logging()
 logger = logging.getLogger(__name__)
-app = FastAPI(title="ALITA API", version="0.2.0")
+
+
+def check_row_level_security() -> None:
+    """With DB_RLS on, say loudly at startup whether PostgreSQL will
+    actually enforce it for the role the API connects as."""
+    if not rls.enabled():
+        return
+    try:
+        with get_engine().connect() as connection:
+            problems = rls.enforcement_problems(connection)
+    except Exception as exc:  # startup must not die on a check
+        logger.error("rls_check_failed", extra={"error_type": type(exc).__name__})
+        return
+    if problems:
+        logger.error("rls_not_enforced", extra={"problems": problems})
+    else:
+        logger.info("rls_enforced")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    check_row_level_security()
+    yield
+
+
+app = FastAPI(title="ALITA API", version="0.2.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(settings.web_origins),
