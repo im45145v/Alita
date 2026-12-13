@@ -17,6 +17,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     String,
     Text,
@@ -593,6 +594,47 @@ class AuditLog(Base):
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
+
+
+# ---------------------------------------------------------------------------
+# Background work (PostgreSQL-backed queue, no extra infrastructure)
+
+
+class BackgroundJob(Base):
+    """One unit of slow work for ``python -m alita.worker``.
+
+    Workers claim rows with ``SELECT ... FOR UPDATE SKIP LOCKED`` so several
+    can run at once without taking the same job. ``payload`` holds ids and
+    measured facts, never media bytes. Rows are kept after they finish as an
+    operational record; they are not evidence (the interview turn and the
+    audit log are).
+    """
+
+    __tablename__ = "background_jobs"
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    kind: Mapped[str] = mapped_column(String(60))
+    payload: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    # queued -> running -> done | failed (running -> queued again on retry)
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3)
+    run_after: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    locked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    locked_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+Index("ix_background_jobs_claim", BackgroundJob.status, BackgroundJob.run_after)
 
 
 # ---------------------------------------------------------------------------

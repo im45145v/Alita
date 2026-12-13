@@ -117,6 +117,16 @@ assessment outside the caller's scope is a 404. Empty scopes return
 | `GET /api/v1/auth/oidc/{provider}/start` | none       | Optional `login_hint`. Records state, nonce and PKCE verifier, sets a short-lived browser-binding cookie, and redirects (303) to the provider.                                                                      |
 | `GET /api/v1/auth/oidc/callback`         | none       | Provider redirect target. Checks state and browser binding, swaps the code (with PKCE), checks the ID token, links or finds the rostered account and opens a session. Redirects to `#/` or to `#/login?sso=<code>`. |
 
+### Built: background viva processing (`JOB_MODE=queue`)
+
+| Method and path                              | Permission           | Purpose                                                                                                                                                                                        |
+| -------------------------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/v1/interviews/{id}/video-answers` | `interview.take_own` | In queue mode, returns `202` after the upload checks and stores the clip; `media.processing` names the job and `open_question` is `null` until it finishes. 409 for another answer meanwhile.  |
+| `GET /api/v1/interviews/{id}`                | `interview.take_own` | Owning student only (others get 404). Poll until `media.processing` is `null`, then read `media.answer_outcome` (`accepted`, `no_speech`, `no_stt`, `failed`, `superseded`) and the new turns. |
+
+`GET /api/v1/media/capabilities` reports `answer_processing` (`inline` or
+`background`). See ADR 0005.
+
 Failure codes: `expired`, `cancelled`, `not_on_roster`, `email_unverified`,
 `already_linked`, `provider_rejected`, `provider_unavailable`,
 `provider_misconfigured`, `unknown_provider`. Providers are managed with
