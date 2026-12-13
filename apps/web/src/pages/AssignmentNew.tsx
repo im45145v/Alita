@@ -308,6 +308,23 @@ export default function AssignmentNew() {
           >
             + Add criterion
           </button>
+          {(catalog.optional_criteria ?? []).map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={criteria.some((c) => c.key === opt.key)}
+              onClick={() =>
+                setCriteria((cs) =>
+                  cs.some((c) => c.key === opt.key)
+                    ? cs
+                    : [...cs, { ...opt, descriptors: { ...opt.descriptors } }],
+                )
+              }
+            >
+              + Add {opt.name}
+            </button>
+          ))}
         </div>
       </Card>
       <ErrorNote message={error} />
