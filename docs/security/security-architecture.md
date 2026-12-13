@@ -379,12 +379,53 @@ Data minimization, consent for audio/transcription, retention/deletion, legal
 hold, access/export, residency, and breach notification must be defined with
 institutional and legal stakeholders before real student data is processed.
 
+### Recording retention and deletion (built)
+
+Viva recordings (video of a face and voice) are the most sensitive data
+Alita holds. `alita.retention` deletes them on a per-institution schedule:
+
+- **Policy.** `institutions.configuration.retention.recording_days`, set by an
+  institution admin (`PUT /api/v1/admin/retention`, needs `members.manage`;
+  `GET` needs `audit.read`; both audited as `retention.policy_changed` with
+  the old and new value). Default and any invalid stored value mean keep;
+  the minimum is 30 days, the maximum 3650. Under row-level security the
+  write goes through the existing `own_institution_settings` policy.
+- **What is deleted.** Only the recording files of student answers, measured
+  from `results.released_at`. A submission without a released result keeps
+  its recordings however old they are (Alita has no dispute or appeal state
+  yet; one must also block deletion when it is added). Transcripts, analysis,
+  AI recommendations, faculty decisions, results and the audit trail stay.
+- **Evidence stays append-only.** The purge only reads `interview_turns`
+  (which keeps the storage key) and writes one row per deleted file to the
+  new append-only table `recording_deletions` (`alita_append_only` trigger,
+  `SELECT, INSERT` for `alita_app`, unique per answer). Each real run is
+  audited per institution as `recording.retention_purge` with counts and no
+  actor. Tests capture every SQL statement the purge sends and assert none
+  updates or deletes an evidence table.
+- **Tenancy.** `python -m alita.retention purge` lists institutions from the
+  global `institutions` directory (already readable by `alita_app` through
+  `institution_directory`; it reads ids, slugs and settings only), then opens
+  a session per institution and calls `rls.scope_to_institution` before it
+  touches any row. Every query also filters by `institution_id`. A storage
+  key outside the institution's own folder is never deleted.
+- **Safety.** The deletion row is inserted (and its uniqueness checked) before
+  the file is removed and committed per answer, so a crash leaves at worst a
+  file that the next run records as already missing. `--dry-run` writes
+  nothing. The playback endpoint returns 410 for a deleted recording, and
+  only after the usual owner-or-course-faculty check, so another institution
+  still gets 404 and learns nothing.
+- **Not covered yet.** No built-in scheduler (operators run the command
+  from cron), no erasure request or legal hold, no retention for uploaded
+  documents, examiner voice cache, logs or backups, and deleted files on
+  local disk are unlinked, not securely overwritten.
+
 ## Unresolved security decisions
 
 IdP/broker and provisioning, local login, MFA, password rules, exact token
 transport/lifetimes/keys, permission catalog/delegation, support break-glass,
 RLS vs dedicated databases, privileged DB access, data residency, encryption
-key ownership, audio/transcript consent and retention, malware/OCR/AI provider
+key ownership, audio/transcript consent, transcript and document retention
+(recording retention is built, see above), malware/OCR/AI provider
 policies, log retention/access, incident response, and student deletion policy
 need approval. See `docs/security/security-audit.md` for current implementation
 gaps.

@@ -484,6 +484,31 @@ class InterviewTurn(Base):
     created_at: Mapped[datetime] = _created()
 
 
+class RecordingDeletion(Base):
+    """A viva recording file that was deleted, and why.
+
+    ``interview_turns`` is append-only, so a turn keeps its ``storage_key``
+    after the file is gone; this row is the record that the file was
+    deleted (python -m alita.retention purge). One row per student turn;
+    the row is itself append-only evidence of the deletion.
+    """
+
+    __tablename__ = "recording_deletions"
+    __table_args__ = (UniqueConstraint("interview_id", "turn_sequence"),)
+    id: Mapped[uuid.UUID] = _pk()
+    institution_id: Mapped[uuid.UUID] = _tenant()
+    interview_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("interviews.id", ondelete="CASCADE"), index=True
+    )
+    turn_sequence: Mapped[int] = mapped_column(Integer)
+    # "retention_policy" for now; room for an erasure request later.
+    reason: Mapped[str] = mapped_column(String(40), default="retention_policy")
+    policy_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # False when the file was already gone (deleted by hand, lost storage).
+    file_found: Mapped[bool] = mapped_column(Boolean, default=True)
+    deleted_at: Mapped[datetime] = _created()
+
+
 # ---------------------------------------------------------------------------
 # Evaluation: immutable AI recommendations, separate human decisions
 
@@ -659,6 +684,7 @@ TENANT_REFERENCES: tuple[tuple[str, str, str], ...] = (
     ("document_chunks", "document_id", "documents"),
     ("interviews", "submission_id", "submissions"),
     ("interview_turns", "interview_id", "interviews"),
+    ("recording_deletions", "interview_id", "interviews"),
     ("evaluation_runs", "submission_id", "submissions"),
     ("evaluation_runs", "submission_version_id", "submission_versions"),
     ("evaluation_runs", "rubric_version_id", "rubric_versions"),

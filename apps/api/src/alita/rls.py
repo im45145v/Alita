@@ -84,6 +84,7 @@ TENANT_TABLES: tuple[str, ...] = (
     "learning_goals",
     "oidc_login_states",
     "organization_units",
+    "recording_deletions",
     "results",
     "rubric_criteria",
     "rubric_versions",

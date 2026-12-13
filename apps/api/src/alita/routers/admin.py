@@ -6,9 +6,25 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
-from alita import audit, oidc, roster, serializers, sign_in_policy, throttle
+from alita import (
+    audit,
+    oidc,
+    retention,
+    roster,
+    serializers,
+    sign_in_policy,
+    throttle,
+)
 from alita.deps import DbSession, Principal, require
-from alita.models import Assignment, AuditLog, Membership, OrgUnit, Submission, User
+from alita.models import (
+    Assignment,
+    AuditLog,
+    Membership,
+    OrgUnit,
+    RecordingDeletion,
+    Submission,
+    User,
+)
 from alita.permissions import ROLE_LABELS, Perm
 from alita.routers.assignments import cohort_analytics
 
@@ -325,3 +341,71 @@ def new_setup_link(
         "link": roster.setup_link(token),
         "expires_at": expires.isoformat(),
     }
+
+
+# ---------------------------------------------------------------------------
+# Recording retention (alita.retention)
+
+
+class RetentionUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # None keeps recordings; otherwise days after the result is released.
+    recording_days: int | None = Field(
+        default=None, ge=retention.MIN_DAYS, le=retention.MAX_DAYS
+    )
+
+
+def _retention_view(db: DbSession, principal: Principal) -> dict[str, Any]:
+    institution = principal.institution
+    days = retention.recording_days(institution)
+    preview = (
+        retention.purge_institution(db, institution, dry_run=True)
+        if days is not None
+        else None
+    )
+    deleted_total = db.scalar(
+        select(func.count())
+        .select_from(RecordingDeletion)
+        .where(RecordingDeletion.institution_id == principal.institution_id)
+    )
+    return {
+        "recording_days": days,
+        "minimum_days": retention.MIN_DAYS,
+        "maximum_days": retention.MAX_DAYS,
+        "deleted_total": deleted_total or 0,
+        # What the next purge would do now (a dry run; nothing is changed).
+        "next_purge": preview.counts() if preview else None,
+        "last_purge": retention.last_purge(db, principal.institution_id),
+    }
+
+
+@router.get("/retention")
+def get_retention(
+    db: DbSession,
+    principal: Annotated[Principal, Depends(require(Perm.AUDIT_READ))],
+) -> dict[str, Any]:
+    return _retention_view(db, principal)
+
+
+@router.put("/retention")
+def put_retention(
+    body: RetentionUpdate,
+    request: Request,
+    db: DbSession,
+    principal: Annotated[Principal, Depends(require(Perm.MEMBERS_MANAGE))],
+) -> dict[str, Any]:
+    institution = principal.institution
+    before = retention.recording_days(institution)
+    retention.set_recording_days(institution, body.recording_days)
+    audit.record(
+        db,
+        institution_id=institution.id,
+        actor_id=principal.user_id,
+        action=retention.POLICY_ACTION,
+        target_type="institution",
+        target_id=institution.id,
+        details={"from_days": before, "to_days": body.recording_days},
+        request_id=getattr(request.state, "request_id", None),
+    )
+    db.commit()
+    return _retention_view(db, principal)

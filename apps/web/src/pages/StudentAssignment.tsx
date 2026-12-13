@@ -11,6 +11,7 @@ import {
 } from "../components/ui";
 import { bytes, dueIn, formatDate } from "../format";
 import { useApi } from "../hooks";
+import { studentRecordingNote } from "../retention";
 import { navigate } from "../router";
 import type { Assignment, SubmissionDetail } from "../types";
 import { RubricView } from "./FacultyAssignment";
@@ -148,6 +149,14 @@ export default function StudentAssignment({ id }: { id: string }) {
                   </div>
                 ))}
               </div>
+            </Card>
+          )}
+
+          {sub?.interview && studentRecordingNote(sub) && (
+            <Card title="Your viva recordings">
+              <p data-testid="recording-retention-note">
+                {studentRecordingNote(sub)}
+              </p>
             </Card>
           )}
 

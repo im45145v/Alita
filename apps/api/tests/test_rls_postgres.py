@@ -50,6 +50,7 @@ APPEND_ONLY = {
     "audit_logs",
     "criterion_recommendations",
     "interview_turns",
+    "recording_deletions",
     "score_decisions",
 }
 

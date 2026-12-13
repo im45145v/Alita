@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { formatDate } from "../format";
+import { deletedNote } from "../retention";
 import type { Interview, Turn, VivaFlag } from "../types";
 import {
   SPEEDS,
@@ -29,8 +31,12 @@ const MEDIA_FLAG_LABEL: Record<string, string> = {
   transcript_from_browser: "transcript from student's browser",
 };
 
-function flagText(f: VivaFlag): string {
-  return f.offset_s != null ? `${f.label} at ${clock(f.offset_s)}` : f.label;
+/** A flag's label, with its moment in the clip only when there is a clip
+ * to play (a deleted or failed recording has none). */
+function flagText(f: VivaFlag, playable: boolean): string {
+  return f.offset_s != null && playable
+    ? `${f.label} at ${clock(f.offset_s)}`
+    : f.label;
 }
 
 function MediaBadges({ turn }: { turn: Turn }) {
@@ -131,6 +137,8 @@ function ClipNote({ turn, failed }: { turn: Turn; failed: boolean }) {
   if (failed)
     text =
       "This recording could not be loaded. The transcript is what the server stored when the answer was processed.";
+  else if (state === "deleted")
+    text = `${deletedNote(turn.media?.recording_deleted_at ?? "")} The transcript is kept.`;
   else if (state === "missing")
     text =
       "The recording for this answer is not available. Read the transcript instead.";
@@ -175,6 +183,18 @@ export default function VivaReviewPanel({
   const videos = useRef(new Map<number, HTMLVideoElement>());
   const seekOnLoad = useRef(new Map<number, number>());
 
+  // Answers with a clip to play: not typed, seeded, deleted under the
+  // retention policy, or failed to load. Playback tools need at least one.
+  const playable = new Set(
+    items
+      .filter(
+        (i) => clipState(i.answer) === "video" && !failed[i.answer.sequence],
+      )
+      .map((i) => i.answer.sequence),
+  );
+  const anyClip = playable.size > 0;
+  const recordings = interview.recordings;
+
   useEffect(() => {
     for (const v of videos.current.values()) v.playbackRate = rate;
   }, [rate]);
@@ -209,7 +229,7 @@ export default function VivaReviewPanel({
   const toggle = () => {
     const seq =
       current ??
-      items.find((i) => clipState(i.answer) === "video")?.answer.sequence;
+      items.find((i) => playable.has(i.answer.sequence))?.answer.sequence;
     if (seq == null) return;
     const v = videos.current.get(seq);
     if (current == null) setCurrent(seq);
@@ -243,7 +263,7 @@ export default function VivaReviewPanel({
       if (action.kind === "toggle") toggle();
       else if (action.kind === "answer") moveAnswer(action.dir);
       else if (action.kind === "flag") moveFlag(action.dir);
-      else changeRate(nextSpeed(rate));
+      else if (anyClip) changeRate(nextSpeed(rate));
     };
   });
   useEffect(() => {
@@ -272,6 +292,22 @@ export default function VivaReviewPanel({
 
   return (
     <div className="viva-review" data-testid="viva-review">
+      {recordings && recordings.deleted_count > 0 && (
+        <div
+          className="clip-note clip-note-deleted"
+          data-testid="recordings-deleted"
+        >
+          {recordings.deleted_count === 1
+            ? "The recording of 1 answer was"
+            : `The recordings of ${recordings.deleted_count} answers were`}{" "}
+          deleted
+          {recordings.deleted_at
+            ? ` on ${formatDate(recordings.deleted_at)}`
+            : ""}{" "}
+          under the institution's retention policy. Transcripts, analysis and
+          flags are kept.
+        </div>
+      )}
       <div className="flag-nav" data-testid="flag-nav">
         <div className="flag-nav-row">
           <strong>
@@ -308,12 +344,15 @@ export default function VivaReviewPanel({
                       className={`flag-chip ${flagIndex === i ? "active" : ""}`}
                       onClick={() => jumpToFlag(i)}
                       title={
-                        target.exact
-                          ? "Opens the answer at this point in the clip"
-                          : "Opens the answer from the start"
+                        !playable.has(target.sequence)
+                          ? "Opens the answer. There is no clip to play, so read the transcript"
+                          : target.exact
+                            ? "Opens the answer at this point in the clip"
+                            : "Opens the answer from the start"
                       }
                     >
-                      #{f.sequence} · {flagText(f)}
+                      #{f.sequence} ·{" "}
+                      {flagText(f, playable.has(target.sequence))}
                     </button>
                   ) : (
                     <span className="flag-chip flag-chip-static">
@@ -331,20 +370,22 @@ export default function VivaReviewPanel({
           </small>
         )}
         <div className="review-tools">
-          <div className="speed" role="group" aria-label="Playback speed">
-            <span className="muted">Speed</span>
-            {SPEEDS.map((sp) => (
-              <button
-                key={sp}
-                type="button"
-                aria-pressed={rate === sp}
-                className={rate === sp ? "active" : ""}
-                onClick={() => changeRate(sp)}
-              >
-                {sp}x
-              </button>
-            ))}
-          </div>
+          {anyClip && (
+            <div className="speed" role="group" aria-label="Playback speed">
+              <span className="muted">Speed</span>
+              {SPEEDS.map((sp) => (
+                <button
+                  key={sp}
+                  type="button"
+                  aria-pressed={rate === sp}
+                  className={rate === sp ? "active" : ""}
+                  onClick={() => changeRate(sp)}
+                >
+                  {sp}x
+                </button>
+              ))}
+            </div>
+          )}
           {answers.length > 1 && (
             <span className="flag-step">
               <button
@@ -365,9 +406,9 @@ export default function VivaReviewPanel({
           )}
         </div>
         <small className="muted shortcut-hint" data-testid="shortcut-hint">
-          Keys: Space or K to play and pause, J and L for the previous and next
-          answer, F for the next flag (Shift+F for the previous one), S to
-          change speed. Keys do nothing while you type in a field.
+          {anyClip
+            ? "Keys: Space or K to play and pause, J and L for the previous and next answer, F for the next flag (Shift+F for the previous one), S to change speed. Keys do nothing while you type in a field."
+            : "Keys: J and L for the previous and next answer, F for the next flag (Shift+F for the previous one). There is no clip to play on this page. Keys do nothing while you type in a field."}
         </small>
       </div>
 
@@ -407,7 +448,7 @@ export default function VivaReviewPanel({
                       className={`flag-chip ${flagIndex === i ? "active" : ""}`}
                       onClick={() => jumpToFlag(i)}
                     >
-                      {flagText(f)}
+                      {flagText(f, playable.has(answer.sequence))}
                     </button>
                   ))}
                 </div>

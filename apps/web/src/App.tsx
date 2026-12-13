@@ -102,7 +102,10 @@ function Page({ me, route }: { me: Me; route: string }) {
     );
   if ((params = match("/viva/:submissionId", route)))
     return <VideoViva submissionId={params.submissionId} />;
-  if (isAdmin) return <AdminOverview />;
+  if (isAdmin)
+    return (
+      <AdminOverview canManage={me.permissions.includes("members.manage")} />
+    );
   if (isFaculty) return <FacultyHome me={me} />;
   return <StudentHome me={me} />;
 }

@@ -14,12 +14,19 @@ from sqlalchemy.orm import Session
 from alita import config, main, rls
 from alita.models import Base
 
-MIGRATION = (
-    Path(__file__).resolve().parents[1]
-    / "alembic"
-    / "versions"
-    / "0010_row_level_security.py"
-)
+VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
+MIGRATION = VERSIONS / "0010_row_level_security.py"
+# Later migrations that add tenant tables declare their own TENANT_TABLES and
+# GRANTS, frozen at their revision (found by name, so renumbering is safe).
+LATER_MIGRATIONS = sorted(p for p in VERSIONS.glob("*.py") if p.name > MIGRATION.name)
+
+
+def _load(path: Path):  # type: ignore[no-untyped-def]
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_every_tenant_table_is_listed_for_row_level_security() -> None:
@@ -32,13 +39,23 @@ def test_every_tenant_table_is_listed_for_row_level_security() -> None:
 
 
 def test_migration_covers_the_tables_and_keeps_evidence_append_only() -> None:
-    spec = importlib.util.spec_from_file_location("rls_migration", MIGRATION)
-    assert spec and spec.loader
-    migration = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(migration)
-    assert set(migration.TENANT_TABLES) == set(rls.TENANT_TABLES)
+    migration = _load(MIGRATION)
+    tenant_tables = set(migration.TENANT_TABLES)
+    grants = dict(migration.GRANTS)
+    # A later migration may add tenant tables, global tables (GRANTS only,
+    # like two-step sign-in) or neither; each table is declared once.
+    for module in (_load(path) for path in LATER_MIGRATIONS):
+        added_tenant = set(getattr(module, "TENANT_TABLES", ()))
+        added_grants = dict(getattr(module, "GRANTS", {}))
+        assert not tenant_tables & added_tenant
+        assert not set(grants) & set(added_grants)
+        tenant_tables |= added_tenant
+        grants.update(added_grants)
+    assert tenant_tables == set(rls.TENANT_TABLES)
     # Every table gets an explicit grant decision except alembic_version.
-    assert set(migration.GRANTS) == set(Base.metadata.tables)
+    assert set(grants) == set(Base.metadata.tables)
+    # Recording deletions are evidence: append-only, like the turns.
+    assert grants["recording_deletions"] == "SELECT, INSERT"
     for table in (
         "audit_logs",
         "criterion_recommendations",

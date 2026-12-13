@@ -238,4 +238,62 @@ describe("VivaReviewPanel", () => {
     expect(container.textContent).toContain("No viva flags");
     expect(container.textContent).toContain("could not be processed");
   });
+
+  it("shows the retention note instead of a player for a deleted recording", () => {
+    const deleted: Interview = {
+      ...interview,
+      turns: interview.turns.map((t) =>
+        t.sequence === 2
+          ? {
+              ...t,
+              media: {
+                ...pub,
+                mode: "video",
+                recording_deleted_at: "2027-06-01T12:00:00+00:00",
+              },
+            }
+          : t,
+      ),
+      recordings: {
+        deleted_count: 1,
+        deleted_at: "2027-06-01T12:00:00+00:00",
+        retention_days: 365,
+      },
+    };
+    render(deleted);
+    // No broken player: the clip is gone, the transcript stays.
+    expect(container.querySelector("video")).toBeNull();
+    const note = container.querySelector('[data-testid="clip-note-2"]');
+    expect(note?.textContent).toBe(
+      "Recording deleted on 1 Jun 2027 under the institution's retention policy. The transcript is kept.",
+    );
+    expect(item(2).textContent).toContain("We surveyed 120 stores.");
+    expect(container.querySelector(".segment")).toBeNull();
+    expect(
+      container.querySelector('[data-testid="recordings-deleted"]')
+        ?.textContent,
+    ).toContain("The recording of 1 answer was deleted on 1 Jun 2027");
+    // Flags still open the answer, without a moment in a clip that is gone.
+    const chip = [...container.querySelectorAll(".flag-list button")].find(
+      (b) => b.textContent?.includes("Face not visible"),
+    ) as HTMLButtonElement;
+    expect(chip.textContent).not.toContain("0:04");
+    expect(chip.title).toContain("no clip to play");
+    act(() => chip.click());
+    expect(item(2).className).toContain("current");
+    // With no clip on the page there is no speed control, and the play
+    // and speed keys do nothing.
+    expect(container.querySelector(".speed")).toBeNull();
+    expect(
+      container.querySelector('[data-testid="shortcut-hint"]')?.textContent,
+    ).toContain("no clip to play");
+    press("k");
+    press(" ");
+    press("s");
+    expect(localStorage.getItem(SPEED_KEY)).toBeNull();
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+    press("f");
+    expect(item(6).className).toContain("current");
+    expect(container.textContent).not.toMatch(/[\u2014!]/);
+  });
 });

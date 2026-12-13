@@ -212,6 +212,15 @@ describe("transcript and clips", () => {
     expect(clipState(turn(2, "student", { ...base, mode: "video" }))).toBe(
       "missing",
     );
+    expect(
+      clipState(
+        turn(2, "student", {
+          ...base,
+          mode: "video",
+          recording_deleted_at: "2027-06-01T12:00:00+00:00",
+        }),
+      ),
+    ).toBe("deleted");
     expect(clipState(turn(2, "student", { ...base, mode: "typed" }))).toBe(
       "typed",
     );

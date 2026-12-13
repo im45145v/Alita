@@ -182,6 +182,24 @@ not viva flags. Offsets exist for "check code not heard" (start of the clip) and
 "face not visible" (start of the longest stretch without a face, for clips
 analysed from this release on).
 
+### Recording retention (built)
+
+| Endpoint                      | Permission       | Notes                                                                                                                                           |
+| ----------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/admin/retention` | `audit.read`     | `recording_days` (null means keep), limits, `deleted_total`, `next_purge` (a dry run, nothing changes) and `last_purge` (from the audit trail). |
+| `PUT /api/v1/admin/retention` | `members.manage` | Body `{recording_days}`: null or 30 to 3650. Stored in `institutions.configuration.retention`. Audited as `retention.policy_changed`.           |
+
+A deleted recording's turn carries `media.recording_deleted_at` instead of
+`recording_url`, the interview carries `recordings` (`deleted_count`,
+`deleted_at`, `retention_days`), and
+`GET /interviews/{id}/turns/{seq}/recording` answers 410 for it (404 still
+for anyone who may not see the interview).
+
+In the faculty viva review panel such an answer shows the deletion date and
+its transcript instead of a player. Its viva flags stay in
+`interview.review_flags` (with `offset_s` unchanged), but there is no clip to
+seek, so the panel opens the answer without a time.
+
 ## Errors
 
 Use RFC 9457-style `application/problem+json` with a stable ALITA error code:

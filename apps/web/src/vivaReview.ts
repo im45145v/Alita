@@ -64,13 +64,19 @@ export function openQuestion(turns: Turn[]): Turn | null {
   return last;
 }
 
-export type ClipState = "video" | "missing" | "typed" | "seeded" | "none";
+export type ClipState =
+  "video" | "deleted" | "missing" | "typed" | "seeded" | "none";
 
-/** What faculty can watch for an answer. "missing" is a recorded answer
- * whose clip the server no longer offers. */
+/** What faculty can watch for an answer. "deleted" is a recorded answer
+ * whose file was deleted under the institution's retention policy;
+ * "missing" is one whose clip the server no longer offers for another
+ * reason. */
 export function clipState(turn: Turn): ClipState {
   const mode = turn.media?.mode ?? turn.meta?.media?.mode;
-  if (mode === "video") return turn.media?.recording_url ? "video" : "missing";
+  if (mode === "video") {
+    if (turn.media?.recording_url) return "video";
+    return turn.media?.recording_deleted_at ? "deleted" : "missing";
+  }
   if (mode === "typed") return "typed";
   if (mode === "seeded") return "seeded";
   return "none";

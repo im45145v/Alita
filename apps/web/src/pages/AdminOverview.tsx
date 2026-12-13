@@ -11,6 +11,7 @@ import { useState } from "react";
 import { api } from "../api";
 import { useApi } from "../hooks";
 import type { Analytics, Assignment } from "../types";
+import { RecordingRetention } from "./AdminRetention";
 import { AnalyticsView } from "./FacultyAssignment";
 
 interface Overview {
@@ -97,7 +98,11 @@ export function SignInProblems() {
   );
 }
 
-export default function AdminOverview() {
+export default function AdminOverview({
+  canManage = false,
+}: {
+  canManage?: boolean;
+}) {
   const { data, error } = useApi<Overview>("/admin/overview");
   if (error) return <ErrorNote message={error} />;
   if (!data) return <Loading />;
@@ -176,6 +181,7 @@ export default function AdminOverview() {
         </table>
       </Card>
       <SignInProblems />
+      <RecordingRetention canManage={canManage} />
     </>
   );
 }
