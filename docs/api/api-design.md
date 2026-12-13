@@ -93,6 +93,22 @@ internal handlers.
 | `POST /api/v1/auth/setup-password/check`          | none             | Body `{token}`. Returns whose account the link is for, or 410.                                                                                         |
 | `POST /api/v1/auth/setup-password`                | none             | Body `{token, password}` (10 to 200 characters). Sets the first password and consumes the link.                                                        |
 
+### Built: AI agreement report
+
+| Method and path                       | Permission         | Purpose                                                                                                                                                                                                                                                                          |
+| ------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/analytics/agreement`     | `analytics.course` | Optional `assignment_id`, `provider`, `model`. Agreement between AI and faculty marks, overall, `per_criterion` and `per_engine`, plus the assessments and engines in scope for filters. Faculty get the courses they teach; `analytics.institution` gets the whole institution. |
+| `GET /api/v1/analytics/agreement.csv` | `analytics.course` | Same filters. One row per decision: assessment, criterion, engine, AI marks, final marks, max marks, reviewer role, overridden. No student names or reasons; cells starting `= + - @` are defused. Audited as `analytics.agreement_exported`.                                    |
+
+Counted rows are the latest decision per submission and criterion. Exact means
+within 0.01 marks; within 10% means within a tenth of the criterion's maximum;
+signed difference is AI minus faculty (positive means the AI was more
+generous); kappa is quadratic weighted kappa on the rubric's four bands
+(80/60/40% cut points) when every criterion in the group has band
+descriptors, else on five equal ranges, named in `kappa_buckets`. An
+assessment outside the caller's scope is a 404. Empty scopes return
+`decisions: 0` and nulls.
+
 ### Built: institution sign-in (OpenID Connect)
 
 | Method and path                          | Permission | Purpose                                                                                                                                                                                                             |

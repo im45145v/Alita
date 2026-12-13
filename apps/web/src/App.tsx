@@ -5,6 +5,7 @@ import { Loading } from "./components/ui";
 import AdminAudit from "./pages/AdminAudit";
 import AdminOverview from "./pages/AdminOverview";
 import AdminRoster from "./pages/AdminRoster";
+import AiAgreement from "./pages/AiAgreement";
 import AssignmentNew from "./pages/AssignmentNew";
 import FacultyAssignment from "./pages/FacultyAssignment";
 import FacultyHome from "./pages/FacultyHome";
@@ -37,6 +38,9 @@ function navFor(me: Me): NavItem[] {
     items.push({ label: "Institution overview", path: "/", icon: "◔" });
     items.push({ label: "Audit trail", path: "/admin/audit", icon: "≣" });
   }
+  if (me.permissions.includes("analytics.course")) {
+    items.push({ label: "AI agreement", path: "/agreement", icon: "≈" });
+  }
   if (me.permissions.includes("members.manage")) {
     items.push({ label: "Import roster", path: "/admin/roster", icon: "⇪" });
   }
@@ -54,6 +58,8 @@ function Page({ me, route }: { me: Me; route: string }) {
   if (path === "/review" && isFaculty)
     return <ReviewQueue assignmentId={query.get("assignment")} />;
   if (route === "/admin/audit" && isAdmin) return <AdminAudit />;
+  if (path === "/agreement" && me.permissions.includes("analytics.course"))
+    return <AiAgreement />;
   if (route === "/admin/roster" && me.permissions.includes("members.manage"))
     return <AdminRoster />;
   if ((params = match("/assignments/:id", route)))

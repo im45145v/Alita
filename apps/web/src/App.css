@@ -1762,3 +1762,29 @@ textarea:disabled {
 .stat-link:hover {
   outline: 2px solid var(--accent, #4f46e5);
 }
+
+/* ---------- AI agreement ---------- */
+.agreement-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.agreement-filters label {
+  min-width: 260px;
+}
+.agreement-reading {
+  background: var(--accent-soft);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  margin: 0 0 18px;
+  font-weight: 500;
+}
+.agreement-method {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  display: grid;
+  gap: 6px;
+}
