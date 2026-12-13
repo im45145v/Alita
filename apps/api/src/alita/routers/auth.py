@@ -1,17 +1,18 @@
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NoReturn
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from alita import audit, oidc, rls, roster, throttle
+from alita import audit, oidc, rls, roster, sign_in_policy, throttle
 from alita.config import settings
 from alita.deps import SESSION_COOKIE, CurrentPrincipal, DbSession
 from alita.models import (
     AccountSetupToken,
     AuthSession,
+    IdentityProvider,
     Institution,
     Membership,
     User,
@@ -83,23 +84,29 @@ def login(
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Try again later."
         )
+    # Looked up for every attempt, before the password is checked, so the
+    # work done does not depend on whether the account exists.
+    blocked = sign_in_policy.blocking_institution(db, email)
     user = db.scalar(select(User).where(User.email == email))
     valid = verify_password(body.password, user.password_hash if user else DUMMY_HASH)
     if user and valid:
         # The password is proven: this person may see their own memberships
         # in every institution (row-level security), nothing else yet.
         rls.bind(db, user_id=user.id)
-    membership = (
-        db.scalar(
-            select(Membership)
-            .where(Membership.user_id == user.id, Membership.status == "active")
-            .order_by(Membership.created_at)
-            .limit(1)
+    membership = None
+    if user and valid:
+        allowed = select(Membership).where(
+            Membership.user_id == user.id, Membership.status == "active"
         )
-        if user and valid
-        else None
-    )
+        if blocked is not None:
+            # A password never opens a session in an institution that
+            # requires its own sign-in for this email; another institution
+            # the person belongs to may still allow it.
+            allowed = allowed.where(Membership.institution_id != blocked[0].id)
+        membership = db.scalar(allowed.order_by(Membership.created_at).limit(1))
     if user is None or not valid or user.status != "active" or membership is None:
+        if blocked is not None:
+            _refuse_password(db, request, email, client, user, *blocked)
         throttle.record(db, email, client, succeeded=False)
         audit.record(
             db,
@@ -123,6 +130,53 @@ def login(
     )
     db.commit()
     return {"ok": True}
+
+
+def _refuse_password(
+    db: DbSession,
+    request: Request,
+    email: str,
+    client: str,
+    user: User | None,
+    institution: Institution,
+    provider: IdentityProvider,
+) -> NoReturn:
+    """Refuse a password sign-in for an email whose institution requires its
+    own sign-in. The answer is the same for every email in the domain,
+    whether or not the account exists or the password was right, so it
+    reveals neither."""
+    throttle.record(db, email, client, succeeded=False)
+    # The refusal is audited in the institution that owns the policy.
+    rls.bind(db, institution_id=institution.id)
+    member = (
+        db.scalar(
+            select(Membership.id).where(
+                Membership.user_id == user.id,
+                Membership.institution_id == institution.id,
+            )
+        )
+        if user
+        else None
+    )
+    audit.record(
+        db,
+        institution_id=institution.id,
+        actor_id=user.id if user and member else None,
+        action="auth.password_login_refused",
+        outcome="denied",
+        details={"reason": "sso_only", "provider": provider.slug},
+        request_id=getattr(request.state, "request_id", None),
+    )
+    db.commit()
+    raise HTTPException(
+        status.HTTP_403_FORBIDDEN,
+        {
+            "code": "sso_required",
+            "message": sign_in_policy.SSO_REQUIRED,
+            "provider": provider.slug,
+            "display_name": provider.display_name,
+        },
+    )
 
 
 def start_session(
@@ -239,6 +293,22 @@ def _setup_target(
         throttle.record(db, SETUP_THROTTLE_KEY, client, succeeded=False)
         db.commit()
         raise HTTPException(status.HTTP_410_GONE, LINK_UNUSABLE)
+    if sign_in_policy.covered_in(db, institution, user.email):
+        # Issued before the institution turned on "institution account
+        # only". Holding the link proves whose it is, so say why.
+        audit.record(
+            db,
+            institution_id=row.institution_id,
+            actor_id=None,
+            action="account.setup_refused",
+            outcome="denied",
+            target_type="user",
+            target_id=user.id,
+            details={"reason": "sso_only"},
+            request_id=getattr(request.state, "request_id", None),
+        )
+        db.commit()
+        raise HTTPException(status.HTTP_410_GONE, sign_in_policy.SETUP_LINK_OFF)
     return row, user, institution
 
 

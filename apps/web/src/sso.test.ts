@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { NO_SSO, ssoErrorFromHash, ssoStartUrl } from "./sso";
+import {
+  NO_SSO,
+  SSO_REQUIRED,
+  ssoErrorFromHash,
+  ssoRequired,
+  ssoStartUrl,
+} from "./sso";
 
 describe("institution sign-in helpers", () => {
   it("turns callback codes into plain messages", () => {
@@ -33,5 +39,14 @@ describe("institution sign-in helpers", () => {
       expect(text).not.toMatch(/[—–!]/);
     }
     expect(NO_SSO).not.toMatch(/[—–!]/);
+    expect(SSO_REQUIRED).not.toMatch(/[—–!]/);
+  });
+
+  it("recognises a password refused by an institution-only policy", () => {
+    const body = { detail: { code: "sso_required", message: "m" } };
+    expect(ssoRequired(403, body)).toBe(true);
+    expect(ssoRequired(401, body)).toBe(false);
+    expect(ssoRequired(403, { detail: "Forbidden" })).toBe(false);
+    expect(ssoRequired(403, null)).toBe(false);
   });
 });

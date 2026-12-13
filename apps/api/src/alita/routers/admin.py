@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
-from alita import audit, oidc, roster, serializers, throttle
+from alita import audit, oidc, roster, serializers, sign_in_policy, throttle
 from alita.deps import DbSession, Principal, require
 from alita.models import Assignment, AuditLog, Membership, OrgUnit, Submission, User
 from alita.permissions import ROLE_LABELS, Perm
@@ -110,6 +110,9 @@ def members(
     ).all()
     recent = throttle.recent_failures(db, [u.email for u, _ in rows])
     linked = oidc.linked_users(db, [u.id for u, _ in rows])
+    institution_only = sign_in_policy.covered_emails(
+        db, principal.institution, [u.email for u, _ in rows]
+    )
     return [
         {
             "id": str(u.id),
@@ -124,9 +127,22 @@ def members(
                 "active" if u.password_hash or u.id in linked else "setup_pending"
             ),
             "sso": u.id in linked,
+            # "institution": this institution allows only its own sign-in
+            # for this person (no password, no setup link).
+            "sign_in": "institution" if u.email in institution_only else "any",
         }
         for u, m in rows
     ]
+
+
+@router.get("/sign-in-policy")
+def sign_in_policy_status(
+    db: DbSession,
+    principal: Annotated[Principal, Depends(require(Perm.MEMBERS_READ))],
+) -> dict[str, Any]:
+    """This institution's sign-in policy, read-only: only the platform
+    operator changes it (python -m alita.sso policy)."""
+    return sign_in_policy.status(db, principal.institution)
 
 
 @router.post("/members/{user_id}/unlock-login")
@@ -283,6 +299,8 @@ def new_setup_link(
             "This person signs in with their institution account, so a setup "
             "link isn't needed.",
         )
+    if sign_in_policy.covered_in(db, principal.institution, user.email):
+        raise HTTPException(status.HTTP_409_CONFLICT, sign_in_policy.ISSUE_REFUSED)
     token, expires = roster.issue_setup_token(
         db,
         institution_id=principal.institution_id,
