@@ -26,16 +26,28 @@ What is deleted, and when:
   holds for superseded vivas of a submission that is still unreleased.
   Alita has no dispute or appeal state yet; when one is added it must also
   hold recordings back here.
-* A file is deleted when ``released_at + recording_days`` has passed.
+* A file is deleted when ``released_at + days`` has passed, where ``days``
+  is the shorter of the institution's current ``recording_days`` and the
+  period in the notice the student agreed to at consent
+  (``interviews.media.agreed_notice``, see :func:`effective_days`). A
+  notice of "keep" sets no limit. So a policy that later grew, or was
+  removed, never keeps a recording longer than the student was told; a
+  policy that later shrank applies too. A viva from before notices were
+  stored follows the current policy. A stored notice that does not parse
+  is ignored, never used to delete sooner, and a valid notice is never
+  below :data:`MIN_DAYS`. With neither setting a period, the file is kept.
 
 How deletion is recorded: ``interview_turns`` is append-only (a trigger
 refuses UPDATE and DELETE), so the turn keeps its storage key. Each deleted
 file gets a row in ``recording_deletions`` (itself append-only, unique per
 answer), which the API reads to show "Recording deleted on <date> under the
 institution's retention policy" instead of a player. Every real run is
-audited per institution that has a policy, with counts
+audited per institution that has a policy (or, without one, has recordings
+under a notice that sets a period), with counts
 (``recording.retention_purge``), also when nothing was due, so an admin can
-see that the schedule is running. Dry runs are not audited.
+see that the schedule is running. ``held_to_notice`` counts the recordings
+deleted on the notice's shorter period (a part of ``deleted``; files that
+were already missing are not counted). Dry runs are not audited.
 
 Safety:
 
@@ -64,7 +76,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, TypeGuard
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -103,7 +115,7 @@ def _aware(value: datetime) -> datetime:
 # Policy
 
 
-def valid_days(value: object) -> bool:
+def valid_days(value: object) -> TypeGuard[int]:
     return (
         isinstance(value, int)
         and not isinstance(value, bool)
@@ -171,6 +183,32 @@ def agreed_notice(notice: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def agreed_days(media: object) -> tuple[bool, int | None]:
+    """The period in the notice stored with the consent, from
+    ``interviews.media``: ``(True, days)``, ``(True, None)`` for "keep", or
+    ``(False, None)`` when no notice was stored or the stored one is
+    malformed (an id that does not match its days, days out of range)."""
+    stored = media.get("agreed_notice") if isinstance(media, dict) else None
+    if not isinstance(stored, dict):
+        return False, None
+    nid = stored.get("id")
+    days = stored.get("recording_days")
+    if nid == "keep" and days is None:
+        return True, None
+    if isinstance(nid, str) and valid_days(days) and nid == notice_id(days):
+        return True, days
+    return False, None
+
+
+def effective_days(policy_days: int | None, media: object) -> int | None:
+    """Days to keep this interview's recordings after release, or None to
+    keep them: the shorter of the current policy and the agreed notice."""
+    present, agreed = agreed_days(media)
+    if not present or agreed is None:
+        return policy_days
+    return agreed if policy_days is None else min(policy_days, agreed)
+
+
 def set_recording_days(institution: Institution, days: int | None) -> None:
     if days is not None and not valid_days(days):
         raise ValueError(f"recording_days must be {MIN_DAYS} to {MAX_DAYS}")
@@ -224,12 +262,25 @@ class PurgeResult:
     not_yet_due: int = 0
     kept_unreleased: int = 0
     skipped_invalid_key: int = 0
+    # Of deleted and already_missing: due on the shorter period of the notice
+    # the student agreed to, not the current policy (none, or longer).
+    held_to_notice: int = 0
     # Set when the run for this institution stopped on an error.
     error: str | None = None
 
     @property
     def recorded(self) -> int:
         return self.deleted + self.already_missing
+
+    @property
+    def counted(self) -> int:
+        """Recordings that had a period to keep (deleted, due or held)."""
+        return (
+            self.recorded
+            + self.not_yet_due
+            + self.kept_unreleased
+            + self.skipped_invalid_key
+        )
 
     def counts(self) -> dict[str, Any]:
         data = asdict(self)
@@ -264,11 +315,20 @@ def purge_institution(
     result = PurgeResult(
         institution=institution.slug, policy_days=days, dry_run=dry_run
     )
-    if days is None:
-        return result
     now = now or utcnow()
-    cutoff = now - timedelta(days=days)
-    result.cutoff = cutoff.isoformat()
+    if days is not None:
+        result.cutoff = (now - timedelta(days=days)).isoformat()
+    # Each viva's period: the shorter of the policy and the notice the
+    # student agreed to (effective_days). None keeps its recordings.
+    periods = {
+        interview_id: period
+        for interview_id, media in db.execute(
+            select(Interview.id, Interview.media).where(Interview.institution_id == iid)
+        )
+        if (period := effective_days(days, media)) is not None
+    }
+    if days is None and not periods:
+        return result
     store = store or get_store()
 
     released = {
@@ -297,25 +357,27 @@ def purge_institution(
         )
         .order_by(InterviewTurn.interview_id, InterviewTurn.sequence)
     ).all()
-    due: list[tuple[uuid.UUID, int, str]] = []
+    due: list[tuple[uuid.UUID, int, str, int]] = []
     for turn, submission_id in rows:
         key = _storage_key(turn)
-        if key is None or (turn.interview_id, turn.sequence) in done:
+        period = periods.get(turn.interview_id)
+        if key is None or period is None or (turn.interview_id, turn.sequence) in done:
             continue
         released_at = released.get(submission_id)
         if released_at is None:
             result.kept_unreleased += 1
-        elif released_at > cutoff:
+        elif released_at > now - timedelta(days=period):
             result.not_yet_due += 1
         elif not key.startswith(f"{iid}/"):
             result.skipped_invalid_key += 1
         else:
-            due.append((turn.interview_id, turn.sequence, key))
+            due.append((turn.interview_id, turn.sequence, key, period))
     # Detach the turns: nothing below may change them (append-only).
     for turn, _ in rows:
         db.expunge(turn)
 
-    for interview_id, sequence, key in due:
+    for interview_id, sequence, key, period in due:
+        sooner = days is None or period < days
         try:
             path = store.path(key)
             folder = store.path(str(iid))
@@ -331,6 +393,7 @@ def purge_institution(
         if dry_run:
             if exists:
                 result.deleted += 1
+                result.held_to_notice += sooner
             else:
                 result.already_missing += 1
             continue
@@ -340,7 +403,7 @@ def purge_institution(
                 interview_id=interview_id,
                 turn_sequence=sequence,
                 reason=REASON,
-                policy_days=days,
+                policy_days=period,
                 file_found=exists,
                 deleted_at=now,
             )
@@ -355,6 +418,7 @@ def purge_institution(
         if exists:
             store.delete(key)
             result.deleted += 1
+            result.held_to_notice += sooner
         else:
             result.already_missing += 1
         db.commit()
@@ -428,12 +492,18 @@ def purge(
 def _describe(r: PurgeResult) -> str:
     if r.error:
         return f"{r.institution}: failed ({r.error}); see the log"
-    if r.policy_days is None:
+    if r.policy_days is None and r.cutoff is None and not r.counted:
         return f"{r.institution}: no retention policy, recordings kept"
     verb = "would delete" if r.dry_run else "deleted"
+    policy = (
+        f"keep {r.policy_days} days after release"
+        if r.policy_days is not None
+        else "no retention policy"
+    )
     return (
-        f"{r.institution}: keep {r.policy_days} days after release; "
-        f"{verb} {r.deleted}, already missing {r.already_missing}, "
+        f"{r.institution}: {policy}; "
+        f"{verb} {r.deleted} ({r.held_to_notice} on the shorter period the "
+        f"student agreed to), already missing {r.already_missing}, "
         f"not yet due {r.not_yet_due}, kept (result not released) "
         f"{r.kept_unreleased}, invalid storage key {r.skipped_invalid_key}"
     )

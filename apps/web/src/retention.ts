@@ -11,6 +11,9 @@ export interface PurgeCounts {
   not_yet_due: number;
   kept_unreleased: number;
   skipped_invalid_key: number;
+  /** Of those deleted: due on the shorter period the student agreed to at
+   * consent. Missing from runs before it was counted. */
+  held_to_notice?: number;
 }
 
 export interface RetentionView {
@@ -28,8 +31,8 @@ export function deletedNote(deletedAt: string): string {
 
 export function policySummary(days: number | null): string {
   if (days === null)
-    return "Recordings are kept. Nothing is deleted automatically.";
-  return `Recordings are deleted ${days} days after the result is released. Recordings of results that are not released are never deleted.`;
+    return "Recordings are kept. Nothing is deleted automatically, except where a student agreed to a set period when they consented.";
+  return `Recordings are deleted ${days} days after the result is released, or sooner if the student agreed to a shorter period when they consented. Recordings of results that are not released are never deleted.`;
 }
 
 /** Validation message for the days field, or null when it can be saved. An
@@ -55,6 +58,10 @@ export function parseDays(value: string): number | null {
 export function purgeSummary(p: PurgeCounts, dryRun: boolean): string {
   const verb = dryRun ? "would delete" : "deleted";
   const parts = [`${verb} ${p.deleted} recording${p.deleted === 1 ? "" : "s"}`];
+  if (p.held_to_notice)
+    parts.push(
+      `${p.held_to_notice} of them on the shorter period the student agreed to`,
+    );
   if (p.already_missing)
     parts.push(`${p.already_missing} already missing from storage`);
   parts.push(`${p.not_yet_due} not yet due`);

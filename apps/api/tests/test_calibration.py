@@ -25,6 +25,7 @@ from alita.models import (
     CalibrationItem,
     CriterionRecommendation,
     EvaluationRun,
+    Membership,
     OrgUnit,
     ScoreDecision,
     Submission,
@@ -188,13 +189,14 @@ def test_build_set_mark_blind_and_report(login, session_factory) -> None:  # typ
     assert res.json()["my_marks"] == {a: ai[a], b: blind_b}
     assert rao.get("/api/v1/calibration").json()["items"][0]["marked"]
 
-    # Two items Rao could still mark blind are unmarked: no blind figures.
+    # Two items Rao could still mark blind are unmarked and the first is
+    # marked for only some criteria, so it still counts: no blind figures.
     blind = rao.get(AGREEMENT).json()["blind"]
     assert blind == {
         "withheld": True,
         "reason": blind["reason"],
         "calibration_items": 3,
-        "to_mark": 2,
+        "to_mark": 3,
     }
     assert rao.get(AGREEMENT + "/blind.csv").status_code == 403
 
@@ -211,10 +213,14 @@ def test_build_set_mark_blind_and_report(login, session_factory) -> None:  # typ
         },
     )
     assert res.status_code == 200, res.text
-    assert rao.get(AGREEMENT).json()["blind"]["to_mark"] == 1
+    assert rao.get(AGREEMENT).json()["blind"]["to_mark"] == 2
     # So does opening the last one's review page.
     third_sub, _, _ = _ai_marks(session_factory, items[2]["id"])
     assert rao.get(f"/api/v1/submissions/{third_sub}").status_code == 200
+    # The partly marked item still holds the figures back until Rao finishes
+    # it or, as here, opens its review page, which makes the marks final.
+    assert rao.get(AGREEMENT).json()["blind"]["to_mark"] == 1
+    assert rao.get(f"/api/v1/submissions/{sub_id}").status_code == 200
 
     report = rao.get(AGREEMENT).json()
     blind = report["blind"]
@@ -229,7 +235,7 @@ def test_build_set_mark_blind_and_report(login, session_factory) -> None:  # typ
     # unblind figures have nothing to compare.
     assert blind["unblind_same_submissions"]["decisions"] == 0
     assert report["overall"]["decisions"] == len(other_ai)
-    # Seeing the blind figures made Rao's blind marks final.
+    # Opening the review page made Rao's blind marks final.
     res = rao.post(
         f"/api/v1/calibration/{item_id}/marks",
         json={"marks": [{"criterion_id": a, "marks": 0}]},
@@ -593,12 +599,11 @@ def test_blind_figures_wait_for_your_own_blind_marks(login, session_factory) -> 
     assert blind["withheld"] is False and blind["overall"]["decisions"] == 1
     assert admin.get(AGREEMENT + "/blind.csv").status_code == 200
 
-    assert (
-        iyer.post(url, json={"marks": [{"criterion_id": cid, "marks": 2}]}).status_code
-        == 200
-    )
+    res = iyer.post(url, json={"marks": [{"criterion_id": c, "marks": 2} for c in ai]})
+    assert res.status_code == 200
     blind = iyer.get(AGREEMENT).json()["blind"]
-    assert blind["withheld"] is False and blind["overall"]["decisions"] == 2
+    assert blind["withheld"] is False
+    assert blind["overall"]["decisions"] == 1 + len(ai)
     assert iyer.get(f"/api/v1/calibration/{item_id}").json()["can_mark"] is False
 
 
@@ -645,6 +650,153 @@ def test_ai_totals_hidden_while_you_can_mark_blind(login, session_factory) -> No
     # Rao sampled the item but has not seen its AI marks either.
     for got in totals(rao):
         assert got[sub_id] is None
+
+
+def test_cohort_ai_figures_wait_for_your_own_blind_marks(  # type: ignore[no-untyped-def]
+    login, session_factory
+) -> None:
+    """The assessment's Analytics tab and the admin overview leave out the
+    AI's average marks and score distribution for someone who can still
+    mark a calibration item blind there, and show them once their blind
+    mark is in. Faculty decision figures stay."""
+    project = _project(session_factory)
+    _teach_strategy(session_factory, IYER)
+    # Iyer is also an institution admin, so the admin overview applies too.
+    with session_factory() as db:
+        iyer_user = db.scalar(select(User).where(User.email == IYER))
+        assert iyer_user is not None
+        db.add(
+            Membership(
+                institution_id=project.institution_id,
+                user_id=iyer_user.id,
+                role_code="institution_admin",
+            )
+        )
+        db.commit()
+    rao, iyer = login(RAO), login(IYER)
+    item_id = _sample(rao, project.id, 1)["items"][0]["id"]
+    _, ai, _ = _ai_marks(session_factory, item_id)
+    url = f"/api/v1/assignments/{project.id}/analytics"
+    ai_keys = ("avg_ai_percent", "criteria", "distribution")
+
+    withheld = iyer.get(url).json()
+    assert withheld["ai_withheld"] is True and withheld["to_mark"] == 1
+    assert "blind" in withheld["ai_withheld_reason"]
+    assert withheld["avg_ai_percent"] is None
+    assert withheld["criteria"] == [] and withheld["distribution"] == []
+    assert "override_rate" in withheld and "avg_final_percent" in withheld
+    overview = iyer.get("/api/v1/admin/overview").json()
+    assert overview["cohort"]["ai_withheld"] is True
+    assert overview["cohort"]["avg_ai_percent"] is None
+    row = next(a for a in overview["assignments"] if a["id"] == str(project.id))
+    assert row["ai_withheld"] is True and row["avg_ai_percent"] is None
+    others = [a for a in overview["assignments"] if a["id"] != str(project.id)]
+    assert others and not any(a["ai_withheld"] for a in others)
+    # Nothing was recorded as seen: Iyer can still mark blind.
+    assert iyer.get(f"/api/v1/calibration/{item_id}").json()["can_mark"] is True
+
+    # People who cannot mark it blind see everything.
+    shown = login("admin@dim.edu").get(url).json()
+    assert shown["ai_withheld"] is False and shown["ai_withheld_reason"] is None
+    assert shown["avg_ai_percent"] is not None
+    assert shown["criteria"] and sum(d["count"] for d in shown["distribution"]) > 0
+    assert withheld["override_rate"] == shown["override_rate"]
+    assert withheld["avg_final_percent"] == shown["avg_final_percent"]
+    admin_cohort = login("admin@dim.edu").get("/api/v1/admin/overview").json()
+    assert admin_cohort["cohort"]["ai_withheld"] is False
+    # Another institution is untouched by DIM's calibration set.
+    nbs = login("faculty@northfield.edu")
+    assert nbs.get(url).status_code == 404
+
+    # Once Iyer's blind mark is in, the figures show and the view is
+    # recorded, which makes the blind mark final.
+    res = iyer.post(
+        f"/api/v1/calibration/{item_id}/marks",
+        json={"marks": [{"criterion_id": cid, "marks": 1} for cid in ai]},
+    )
+    assert res.status_code == 200
+    after = iyer.get(url).json()
+    assert after["ai_withheld"] is False
+    assert {k: after[k] for k in ai_keys} == {k: shown[k] for k in ai_keys}
+    assert iyer.get(f"/api/v1/calibration/{item_id}").json()["can_mark"] is False
+    overview = iyer.get("/api/v1/admin/overview").json()
+    assert overview["cohort"]["ai_withheld"] is False
+    assert overview["cohort"]["avg_ai_percent"] is not None
+
+
+def test_partial_blind_mark_keeps_cohort_ai_figures_withheld(  # type: ignore[no-untyped-def]
+    login, session_factory
+) -> None:
+    """A blind mark for only some criteria is not a finished blind mark:
+    the AI figures stay withheld and no view is recorded, so the person can
+    still mark the rest blind. Marking every criterion shows them."""
+    project = _project(session_factory)
+    _teach_strategy(session_factory, IYER)
+    rao, iyer = login(RAO), login(IYER)
+    item_id = _sample(rao, project.id, 1)["items"][0]["id"]
+    sub_id, ai, _ = _ai_marks(session_factory, item_id)
+    assert len(ai) > 1
+    first, *rest = list(ai)
+    url = f"/api/v1/assignments/{project.id}/analytics"
+    marks_url = f"/api/v1/calibration/{item_id}/marks"
+
+    res = iyer.post(marks_url, json={"marks": [{"criterion_id": first, "marks": 1}]})
+    assert res.status_code == 200
+    partial = iyer.get(url).json()
+    assert partial["ai_withheld"] is True and partial["to_mark"] == 1
+    assert partial["avg_ai_percent"] is None
+    with session_factory() as db:
+        assert (
+            db.scalar(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(
+                    AuditLog.action == "calibration.ai_marks_seen",
+                    AuditLog.target_id == sub_id,
+                )
+            )
+            == 0
+        )
+    assert iyer.get(f"/api/v1/calibration/{item_id}").json()["can_mark"] is True
+
+    res = iyer.post(
+        marks_url, json={"marks": [{"criterion_id": c, "marks": 1} for c in rest]}
+    )
+    assert res.status_code == 200
+    done = iyer.get(url).json()
+    assert done["ai_withheld"] is False and done["avg_ai_percent"] is not None
+    assert iyer.get(f"/api/v1/calibration/{item_id}").json()["can_mark"] is False
+
+
+def test_cohort_ai_figures_for_another_institution_are_unaffected(  # type: ignore[no-untyped-def]
+    login, session_factory
+) -> None:
+    """A DIM calibration set changes nothing in Northfield's analytics."""
+    project = _project(session_factory)
+    _sample(login(RAO), project.id, 1)
+    nbs = login("faculty@northfield.edu")
+    with session_factory() as db:
+        nbs_course = db.scalar(select(OrgUnit).where(OrgUnit.code == "ST-501"))
+        assert nbs_course is not None
+    created = nbs.post(
+        "/api/v1/assignments",
+        json={
+            "course_id": str(nbs_course.id),
+            "title": "NBS capstone",
+            "template_code": "mba_term_project",
+        },
+    ).json()
+    body = nbs.get(f"/api/v1/assignments/{created['id']}/analytics").json()
+    assert body["ai_withheld"] is False and body["to_mark"] == 0
+    with session_factory() as db:
+        assert (
+            db.scalar(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(AuditLog.action == "calibration.ai_marks_seen")
+            )
+            == 0
+        )
 
 
 def test_concurrent_add_is_a_conflict_not_a_crash(

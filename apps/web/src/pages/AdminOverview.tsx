@@ -20,6 +20,7 @@ interface Overview {
   assignments: (Assignment & {
     submissions: number;
     avg_ai_percent: number | null;
+    ai_withheld: boolean;
     avg_final_percent: number | null;
     risk: Record<string, number>;
     override_rate: number | null;
@@ -161,7 +162,11 @@ export default function AdminOverview({
                 </td>
                 <td>{a.submissions}</td>
                 <td>
-                  {a.avg_ai_percent == null ? "—" : `${a.avg_ai_percent}%`}
+                  {a.ai_withheld
+                    ? "Hidden until your blind marks are in"
+                    : a.avg_ai_percent == null
+                      ? "—"
+                      : `${a.avg_ai_percent}%`}
                 </td>
                 <td>
                   {a.avg_final_percent == null

@@ -6,11 +6,10 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
-from sqlalchemy import select
 
 from alita import agreement, audit, calibration, score_gap, services
 from alita.deps import DbSession, Principal, not_found, require
-from alita.models import Assignment, BlindMark, OrgUnit
+from alita.models import Assignment, OrgUnit
 from alita.permissions import Perm
 
 router = APIRouter(prefix="/api/v1/analytics", tags=["analytics"])
@@ -113,19 +112,8 @@ def _blind_gate(
     on them. They are withheld until the caller's own blind marks are in,
     whatever their role; seeing them then records ``ai_marks_seen`` for
     those items, which makes the caller's blind marks on them final."""
-    markable = calibration.blind_markable(db, principal, scope)
-    if not markable:
-        return 0, {}
-    marked = set(
-        db.scalars(
-            select(BlindMark.calibration_item_id).where(
-                BlindMark.institution_id == principal.institution_id,
-                BlindMark.reviewer_id == principal.user_id,
-                BlindMark.calibration_item_id.in_(list(markable.values())),
-            )
-        )
-    )
-    return sum(1 for i in markable.values() if i not in marked), markable
+    gate = calibration.blind_gate(db, principal, scope)
+    return gate.to_mark, gate.markable
 
 
 def _note_seen(
@@ -134,12 +122,7 @@ def _note_seen(
     markable: dict[uuid.UUID, uuid.UUID],
     request_id: str | None,
 ) -> bool:
-    added = False
-    for sid in markable:
-        added |= calibration.note_ai_marks_seen(
-            db, principal.institution_id, principal.user_id, sid, request_id
-        )
-    return added
+    return calibration.note_seen(db, principal, markable, request_id)
 
 
 def _blind_section(

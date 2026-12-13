@@ -145,6 +145,14 @@ or the blind CSV are shown to someone who can mark those items, each is
 recorded as `calibration.ai_marks_seen`, so their blind marks become final.
 The review queue and the assessment roster send `ai_total: null` for
 calibration submissions the caller could still mark blind.
+`GET /api/v1/assignments/{id}/analytics` and the `cohort` and per-assessment
+figures of `GET /api/v1/admin/overview` carry `ai_withheld`,
+`ai_withheld_reason` and `to_mark`: while the caller still has calibration
+items to mark blind in that assessment (or, for the overview cohort, any
+assessment), `avg_ai_percent` is null and `criteria` and `distribution` are
+empty; decision, result and integrity figures are unchanged. Showing the
+figures to someone whose blind marks are in records `calibration.ai_marks_seen`
+for those items, and the Analytics tab fetches them only when it is opened.
 
 Adding a submission another request added at the same moment returns 409.
 

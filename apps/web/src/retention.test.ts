@@ -30,6 +30,7 @@ describe("recording retention wording", () => {
   it("describes the policy, keeping by default", () => {
     expect(policySummary(null)).toContain("Nothing is deleted automatically");
     expect(policySummary(365)).toContain("deleted 365 days after the result");
+    expect(policySummary(365)).toContain("sooner if the student agreed");
   });
 
   it("validates days, with empty meaning keep", () => {
@@ -48,6 +49,11 @@ describe("recording retention wording", () => {
     );
     expect(purgeSummary({ ...counts, deleted: 2 }, true)).toMatch(
       /^would delete 2 recordings/,
+    );
+    expect(
+      purgeSummary({ ...counts, deleted: 2, held_to_notice: 1 }, true),
+    ).toMatch(
+      /^would delete 2 recordings, 1 of them on the shorter period the student agreed to, /,
     );
   });
 

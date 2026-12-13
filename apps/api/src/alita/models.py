@@ -606,6 +606,8 @@ class RecordingDeletion(Base):
     turn_sequence: Mapped[int] = mapped_column(Integer)
     # "retention_policy" for now; room for an erasure request later.
     reason: Mapped[str] = mapped_column(String(40), default="retention_policy")
+    # The period that applied: the shorter of the policy and the notice the
+    # student agreed to (alita.retention.effective_days).
     policy_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # False when the file was already gone (deleted by hand, lost storage).
     file_found: Mapped[bool] = mapped_column(Boolean, default=True)
