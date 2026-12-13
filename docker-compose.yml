@@ -27,6 +27,9 @@ services:
       # the API and the worker switch to API_DATABASE_URL when it is set.
       API_DATABASE_URL: ${API_DATABASE_URL:-}
       DB_RLS: ${DB_RLS:-false}
+      # Seals stored two-step sign-in secrets when set (README). Keep it in
+      # .env, never in this file or the database.
+      MFA_SECRET_KEY: ${MFA_SECRET_KEY:-}
       WEB_ORIGINS: http://localhost:5173
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       STORAGE_DIR: /data/storage

@@ -16,6 +16,7 @@ if RLS_PG_URL:
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from mfa_support import complete_login  # noqa: E402
 from sqlalchemy import create_engine, event  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 
@@ -126,6 +127,8 @@ def login(session_factory: sessionmaker[Session]):  # type: ignore[no-untyped-de
             "/api/v1/auth/login", json={"email": email, "password": DEMO_PASSWORD}
         )
         assert response.status_code == 200, response.text
+        # Admins finish the second step (enrolling on their first sign-in).
+        complete_login(client, response.json(), email, session_factory)
         client.headers.update(CSRF)
         return client
 

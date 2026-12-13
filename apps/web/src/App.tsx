@@ -18,11 +18,21 @@ import StudentHome from "./pages/StudentHome";
 import ReviewQueue from "./pages/ReviewQueue";
 import SetupPassword from "./pages/SetupPassword";
 import SubmissionReview from "./pages/SubmissionReview";
+import TwoStep from "./pages/TwoStep";
 import VideoViva from "./pages/VideoViva";
 import { match, navigate, useRoute } from "./router";
 import type { Me } from "./types";
 
 type NavItem = { label: string; path: string; icon: string };
+
+const TWO_STEP_PATH = "/account/two-step";
+
+/** Signed in (from before the requirement, or through the institution) but
+ * a password sign-in would now ask this person to set up an app. */
+function needsTwoStep(me: Me): boolean {
+  const t = me.two_step;
+  return Boolean(t && t.required && !t.enabled && t.password_sign_in);
+}
 
 function navFor(me: Me): NavItem[] {
   const items: NavItem[] = [];
@@ -60,16 +70,31 @@ function navFor(me: Me): NavItem[] {
   if (me.permissions.includes("members.manage")) {
     items.push({ label: "Import roster", path: "/admin/roster", icon: "⇪" });
   }
+  items.push({
+    label: "Two-step sign-in",
+    path: TWO_STEP_PATH,
+    icon: "⚿",
+  });
   return items;
 }
 
-function Page({ me, route }: { me: Me; route: string }) {
+function Page({
+  me,
+  route,
+  onMeChanged,
+}: {
+  me: Me;
+  route: string;
+  onMeChanged: () => void;
+}) {
   const isFaculty = me.permissions.includes("assignment.manage");
   const isAdmin = me.permissions.includes("analytics.institution");
   let params: Record<string, string> | null;
 
   const [path, qs] = route.split("?");
   const query = new URLSearchParams(qs ?? "");
+  if (route === TWO_STEP_PATH)
+    return <TwoStep account={me.user.email} onChanged={onMeChanged} />;
   if (route === "/assignments/new" && isFaculty) return <AssignmentNew />;
   if (path === "/review" && isFaculty)
     return <ReviewQueue assignmentId={query.get("assignment")} />;
@@ -211,7 +236,14 @@ function App() {
         </div>
       </aside>
       <main className="content">
-        <Page me={me} route={route} />
+        {needsTwoStep(me) && route !== TWO_STEP_PATH && (
+          <div className="alert alert-warn" role="status">
+            Two-step sign-in is required for your role.{" "}
+            <a href={`#${TWO_STEP_PATH}`}>Set it up now</a>. Your next sign-in
+            with a password will ask for it.
+          </div>
+        )}
+        <Page me={me} route={route} onMeChanged={loadMe} />
       </main>
     </div>
   );

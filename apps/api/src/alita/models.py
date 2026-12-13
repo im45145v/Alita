@@ -12,6 +12,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     Float,
@@ -222,6 +223,73 @@ class LoginAttempt(Base):
         DateTime(timezone=True), default=utcnow, index=True
     )
     cleared_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+# ---------------------------------------------------------------------------
+# Two-step sign-in (TOTP). The factor belongs to the person, not to an
+# institution, so these tables are global like users. Row level security
+# keys them to the person instead (policies own_* in migration 0011): a
+# request sees only rows of the user it has proven.
+
+
+class UserMfaFactor(Base):
+    """A person's authenticator app. ``secret`` is the encoded TOTP secret
+    (encrypted when MFA_SECRET_KEY is set, see alita.mfa). The factor counts
+    only once ``confirmed_at`` is set; ``last_used_step`` refuses replays.
+    ``pending_secret`` (sealed the same way) is a new phone being set up:
+    it never signs anyone in, and replaces ``secret`` only once a code from
+    it is confirmed within ``mfa.REPLACE_TTL`` of ``pending_created_at``."""
+
+    __tablename__ = "user_mfa_factors"
+    id: Mapped[uuid.UUID] = _pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), unique=True
+    )
+    secret: Mapped[str] = mapped_column(String(300))
+    confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_used_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    pending_secret: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    pending_created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = _created()
+
+
+class UserMfaRecoveryCode(Base):
+    """A one-time recovery code; only its salted SHA-256 is stored."""
+
+    __tablename__ = "user_mfa_recovery_codes"
+    id: Mapped[uuid.UUID] = _pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    code_hash: Mapped[str] = mapped_column(String(64))
+    used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = _created()
+
+
+class MfaChallenge(Base):
+    """The step between a correct password and a full session: either "code"
+    (type a code) or "enrol" (an admin must set up an app first). Short
+    lived, single use, limited attempts; only the token's hash is kept."""
+
+    __tablename__ = "mfa_challenges"
+    id: Mapped[uuid.UUID] = _pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    purpose: Mapped[str] = mapped_column(String(20))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
 

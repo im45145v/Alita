@@ -172,18 +172,22 @@ rate, and student dispute rate.
 | **Data protection (India DPDP Act 2023, GDPR for international students/partners)**                                          | Tenant isolation, offline default engine (no third-party processors), audit trail, minimal PII. Recording retention and deletion per institution. Recording notice at viva consent. To do: consent notices for other processing, retention of other personal data (documents, accounts, backups), erasure requests, in-region hosting, DPIA, DPA templates.                                                                                                                                                                                                                                    |
 | **Model bias / language and accent bias** against non-native English speakers                                                | Specificity is scored on content (figures, grounding, first-hand process), not polish or accent. Faculty can always watch the original clip when a transcript looks wrong. Started: the AI agreement report shows the AI's score gap from faculty by course section, viva answer mode and viva accommodation, hiding groups under 5 students (a prompt to look closer, not proof of bias). Next: multilingual Whisper model, and alerts or significance tests on the gaps.                                                                                                                     |
 | **Adoption:** faculty workload during term, LMS lock-in                                                                      | Start one course per pilot. CSV roster import with one-time setup links. Next: Moodle/Canvas LTI.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| **Security:** student work is sensitive                                                                                      | HttpOnly sessions, CSRF header, permission codes, cross-tenant tests, append-only evidence tables, OIDC sign-in, composite tenant keys, opt-in PostgreSQL row-level security with a least-privilege role. Next: object storage with signed URLs, malware scanning.                                                                                                                                                                                                                                                                                                                             |
+| **Security:** student work is sensitive                                                                                      | HttpOnly sessions, CSRF header, permission codes, cross-tenant tests, append-only evidence tables, OIDC sign-in, composite tenant keys, opt-in PostgreSQL row-level security with a least-privilege role, two-step sign-in required for admins. Next: object storage with signed URLs, malware scanning.                                                                                                                                                                                                                                                                                       |
 
 ## Next three priorities
 
-1. **Institutional SSO + tenant hardening:** MFA for admins, then switching
-   row-level security on in the pilot deployment. This unblocks any real
-   pilot with IT sign-off. (Done: CSV roster import with setup links,
-   composite tenant foreign keys, OIDC sign-in for rostered people with
-   Google Workspace, Microsoft Entra or any OpenID Connect provider, an
-   SSO-only option per institution set by the platform operator, and opt-in
-   PostgreSQL row-level security with the least-privilege role `alita_app`,
-   which the background worker also runs as, one institution per job.)
+1. **Institutional SSO + tenant hardening:** switching row-level security
+   on in the pilot deployment. This unblocks any real pilot with IT sign-off.
+   (Done: CSV roster import with setup links, composite tenant foreign keys,
+   OIDC sign-in for rostered people with Google Workspace, Microsoft Entra or
+   any OpenID Connect provider, an SSO-only option per institution set by
+   the platform operator, opt-in PostgreSQL row-level security with the
+   least-privilege role `alita_app`, which the background worker also runs
+   as, one institution per job, and two-step sign-in with an authenticator
+   app, required for institution admins on password sign-in, with recovery
+   codes and a phone move that keeps the old app in force until the new one
+   is confirmed. Still to do for MFA: passkeys, a QR code on the setup page,
+   and an operator reset for a lost phone.)
 2. **Calibrated AI scoring:** add a self-hosted LLM and embeddings (pgvector)
    for retrieval-grounded scoring, then calibrate against about 100
    faculty-graded MBA projects. Ship the LLM path only once agreement with

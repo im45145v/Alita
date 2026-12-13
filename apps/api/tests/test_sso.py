@@ -23,9 +23,11 @@ from alita.models import (
     IdentityProvider,
     Institution,
     Membership,
+    MfaChallenge,
     OidcLoginState,
     User,
 )
+from alita.seed import DEMO_PASSWORD
 from alita.sso import ConfigError, add_provider, parse_domains, set_enabled
 
 ISSUER = "https://idp.dim.example"
@@ -292,6 +294,29 @@ def test_existing_password_account_can_also_use_sso(
     client, response = _sign_in(idp)
     assert _sso_code(response) is None
     assert client.get("/api/v1/auth/me").json()["user"]["email"] == "aarav@dim.edu"
+
+
+def test_admin_signing_in_with_the_institution_skips_two_step(
+    idp: FakeProvider, session_factory: sessionmaker[Session]
+) -> None:
+    # The institution's provider decides on extra factors for its people;
+    # Alita's own two-step sign-in is for password sign-in only.
+    idp.claims = {"sub": "sub-admin", "email": "admin@dim.edu"}
+    client, response = _sign_in(idp)
+    assert _sso_code(response) is None
+    me = client.get("/api/v1/auth/me").json()
+    assert me["user"]["email"] == "admin@dim.edu"
+    assert "members.manage" in me["permissions"]
+    assert me["two_step"]["required"] is True and me["two_step"]["enabled"] is False
+    assert client.get("/api/v1/admin/audit").status_code == 200
+    with session_factory() as db:
+        assert db.scalars(select(MfaChallenge)).all() == []
+    # A password sign-in by the same admin still has to enrol.
+    password = TestClient(app).post(
+        "/api/v1/auth/login",
+        json={"email": "admin@dim.edu", "password": DEMO_PASSWORD},
+    )
+    assert password.json() == {"ok": False, "next": "mfa_enrol"}
 
 
 @pytest.mark.parametrize(

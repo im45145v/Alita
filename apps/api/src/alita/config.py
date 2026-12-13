@@ -40,6 +40,7 @@ class Settings:
     job_stale_seconds: int
     job_max_attempts: int
     db_rls: bool
+    mfa_secret_key: str | None
 
     @property
     def queue_jobs(self) -> bool:
@@ -108,6 +109,11 @@ def load_settings() -> Settings:
         # security reads. Turn on together with connecting as the non-owner
         # role alita_app (see README); off changes nothing.
         db_rls=_bool("DB_RLS", False),
+        # Encrypts stored two-step sign-in secrets (AES-256-GCM, alita.mfa):
+        # base64 of 32 random bytes. Required in production; in development
+        # without it they are stored readable. Keep it out of the repository
+        # and the database.
+        mfa_secret_key=os.getenv("MFA_SECRET_KEY") or None,
     )
 
 

@@ -9,6 +9,7 @@ description = "ALITA academic assessment platform API"
 requires-python = ">=3.12"
 dependencies = [
   "alembic==1.20.1",
+  "cryptography==51.0.1",
   "fastapi==0.165.0",
   "psycopg[binary]==3.3.9",
   "pypdf==7.2.0",

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "../api";
+import TwoStepSetup from "../components/TwoStepSetup";
 import { ErrorNote } from "../components/ui";
 import {
   NO_SSO,
@@ -8,6 +9,7 @@ import {
   ssoRequired,
   ssoStartUrl,
 } from "../sso";
+import { cleanCode, type LoginResult } from "../twoStep";
 
 type Discovery =
   | { available: false }
@@ -41,6 +43,10 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
   const [busy, setBusy] = useState(false);
   // The institution allows only its own sign-in for this email.
   const [institutionOnly, setInstitutionOnly] = useState(false);
+  // After a correct password: type a code, or (admins) set up an app first.
+  const [step, setStep] = useState<"password" | "code" | "enrol">("password");
+  const [code, setCode] = useState("");
+  const [useRecovery, setUseRecovery] = useState(false);
 
   // Back from an institution sign-in that didn't go through.
   useEffect(() => {
@@ -83,8 +89,16 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
     setError(null);
     setInstitutionOnly(false);
     try {
-      await api("/auth/login", { body: override ?? { email, password } });
-      onSignedIn();
+      const result = await api<LoginResult>("/auth/login", {
+        body: override ?? { email, password },
+      });
+      if (result.ok) onSignedIn();
+      else {
+        setPassword("");
+        setCode("");
+        setUseRecovery(false);
+        setStep(result.next === "mfa_code" ? "code" : "enrol");
+      }
     } catch (err) {
       if (err instanceof ApiError && ssoRequired(err.status, err.data)) {
         setInstitutionOnly(true);
@@ -96,6 +110,99 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
       setBusy(false);
     }
   };
+
+  const verify = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api("/auth/mfa/verify", {
+        body: useRecovery ? { recovery_code: code } : { code },
+      });
+      onSignedIn();
+    } catch (err) {
+      setError((err as Error).message);
+      setCode("");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startAgain = () => {
+    setStep("password");
+    setCode("");
+    setError(null);
+  };
+
+  let panel;
+  if (step === "code") {
+    panel = (
+      <form className="login-card" onSubmit={verify}>
+        <h2>Two-step sign-in</h2>
+        <p className="muted">
+          {useRecovery
+            ? "Enter one of your recovery codes. Each one works once."
+            : "Enter the 6-digit code from your authenticator app."}
+        </p>
+        <label>
+          {useRecovery ? "Recovery code" : "Code"}
+          <input
+            autoFocus
+            inputMode={useRecovery ? "text" : "numeric"}
+            autoComplete="one-time-code"
+            value={code}
+            onChange={(e) =>
+              setCode(useRecovery ? e.target.value : cleanCode(e.target.value))
+            }
+            required
+          />
+        </label>
+        <ErrorNote message={error} />
+        <button className="btn btn-primary btn-block" disabled={busy}>
+          {busy ? "Checking…" : "Verify"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-block"
+          onClick={() => {
+            setUseRecovery(!useRecovery);
+            setCode("");
+            setError(null);
+          }}
+        >
+          {useRecovery
+            ? "Use a code from the app"
+            : "Use a recovery code instead"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-block"
+          onClick={startAgain}
+        >
+          Start again
+        </button>
+      </form>
+    );
+  } else if (step === "enrol") {
+    panel = (
+      <div className="login-card">
+        <h2>Set up two-step sign-in</h2>
+        <p className="muted">
+          Your role can see your whole institution, so Alita asks for a code
+          from an authenticator app as well as your password. Set it up now to
+          continue.
+        </p>
+        <TwoStepSetup onFinished={() => onSignedIn()} />
+        <button
+          type="button"
+          className="btn btn-ghost btn-block"
+          onClick={startAgain}
+        >
+          Cancel
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="login">
@@ -135,71 +242,79 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
         </ul>
       </section>
       <section className="login-panel">
-        <form className="login-card" onSubmit={submit}>
-          <h2>Sign in</h2>
-          <p className="muted">Use your institution account.</p>
-          <label>
-            Email
-            <input
-              type="email"
-              autoComplete="username"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-          </label>
-          <label>
-            Password
-            <input
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </label>
-          <ErrorNote message={error} />
-          <button
-            className={`btn ${institutionOnly ? "btn-secondary" : "btn-primary"} btn-block`}
-            disabled={busy}
-          >
-            {busy ? "Signing in…" : "Sign in"}
-          </button>
-          <button
-            className={`btn ${institutionOnly ? "btn-primary" : "btn-secondary"} btn-block`}
-            type="button"
-            disabled={busy}
-            onClick={() => void institutionSignIn()}
-          >
-            Sign in with your institution
-          </button>
-          <p className="fine">
-            If your institution has single sign-on set up in Alita, enter your
-            institution email and use the button above. No password needed.
-          </p>
-        </form>
-        <div className="demo-box">
-          <p className="eyebrow">Demo institute · password “alita-demo”</p>
-          {DEMO.map((d) => (
+        {panel ?? (
+          <form className="login-card" onSubmit={submit}>
+            <h2>Sign in</h2>
+            <p className="muted">Use your institution account.</p>
+            <label>
+              Email
+              <input
+                type="email"
+                autoComplete="username"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </label>
+            <label>
+              Password
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+            </label>
+            <ErrorNote message={error} />
             <button
-              key={d.email}
-              className="demo-account"
+              className={`btn ${institutionOnly ? "btn-secondary" : "btn-primary"} btn-block`}
+              disabled={busy}
+            >
+              {busy ? "Signing in…" : "Sign in"}
+            </button>
+            <button
+              className={`btn ${institutionOnly ? "btn-primary" : "btn-secondary"} btn-block`}
               type="button"
               disabled={busy}
-              onClick={() =>
-                submit(undefined, { email: d.email, password: "alita-demo" })
-              }
+              onClick={() => void institutionSignIn()}
             >
-              <span>
-                <strong>{d.name}</strong>
-                <small>
-                  {d.role} · {d.note}
-                </small>
-              </span>
-              <span aria-hidden="true">→</span>
+              Sign in with your institution
             </button>
-          ))}
-        </div>
+            <p className="fine">
+              If your institution has single sign-on set up in Alita, enter your
+              institution email and use the button above. No password needed.
+            </p>
+          </form>
+        )}
+        {step === "password" && (
+          <div className="demo-box">
+            <p className="eyebrow">Demo institute · password “alita-demo”</p>
+            {DEMO.map((d) => (
+              <button
+                key={d.email}
+                className="demo-account"
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  submit(undefined, { email: d.email, password: "alita-demo" })
+                }
+              >
+                <span>
+                  <strong>{d.name}</strong>
+                  <small>
+                    {d.role} · {d.note}
+                  </small>
+                </span>
+                <span aria-hidden="true">→</span>
+              </button>
+            ))}
+            <p className="fine">
+              The admin account asks you to set up two-step sign-in with an
+              authenticator app the first time.
+            </p>
+          </div>
+        )}
       </section>
     </div>
   );

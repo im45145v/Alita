@@ -75,3 +75,22 @@ def permissions_for(roles: list[str]) -> frozenset[Perm]:
     for role in roles:
         granted |= ROLE_PERMISSIONS.get(role, frozenset())
     return frozenset(granted)
+
+
+# Holding any of these makes two-step sign-in mandatory for password sign-in:
+# they reach the whole institution (members, audit trail, institution-wide
+# analytics, learning goals), so a guessed or reused password must not be
+# enough. Checked on the permissions, not the role name.
+TWO_STEP_REQUIRED_PERMISSIONS: frozenset[Perm] = frozenset(
+    {
+        Perm.MEMBERS_READ,
+        Perm.MEMBERS_MANAGE,
+        Perm.AUDIT_READ,
+        Perm.ANALYTICS_INSTITUTION,
+        Perm.LEARNING_GOALS_MANAGE,
+    }
+)
+
+
+def requires_two_step(roles: list[str]) -> bool:
+    return bool(permissions_for(roles) & TWO_STEP_REQUIRED_PERMISSIONS)

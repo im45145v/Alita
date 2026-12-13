@@ -10,7 +10,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
 
-from alita import rls
+from alita import mfa, rls
 from alita.ai.provider import get_engine as get_ai
 from alita.config import settings
 from alita.database import get_engine
@@ -23,6 +23,7 @@ from alita.routers.assignments import router as assignments_router
 from alita.routers.auth import router as auth_router
 from alita.routers.calibration import router as calibration_router
 from alita.routers.learning_goals import router as learning_goals_router
+from alita.routers.mfa import router as mfa_router
 from alita.routers.review import router as review_router
 from alita.routers.sso import router as sso_router
 from alita.routers.submissions import router as submissions_router
@@ -49,9 +50,23 @@ def check_row_level_security() -> None:
         logger.info("rls_enforced")
 
 
+def check_mfa_key() -> None:
+    """Refuse to start with a malformed MFA_SECRET_KEY, or without one in
+    production: two-step sign-in secrets would otherwise be stored readable
+    (see alita.mfa). Development without a key stores them readable."""
+    try:
+        mfa.check_key()
+    except mfa.KeyProblem as exc:
+        logger.error("mfa_secret_key_invalid", extra={"problem": str(exc)})
+        raise
+    if not settings.mfa_secret_key:
+        logger.warning("mfa_secret_key_missing")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     check_row_level_security()
+    check_mfa_key()
     yield
 
 
@@ -65,6 +80,7 @@ app.add_middleware(
 )
 app.include_router(health_router)
 app.include_router(auth_router)
+app.include_router(mfa_router)
 app.include_router(sso_router)
 app.include_router(assignments_router)
 app.include_router(submissions_router)

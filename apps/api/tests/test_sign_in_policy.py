@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from mfa_support import complete_login
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -353,6 +354,8 @@ def _office_admin(factory: sessionmaker[Session]) -> TestClient:
         db.commit()
     office, response = _login("office@dim-office.org", password)
     assert response.status_code == 200, response.text
+    # An admin: the first password sign-in sets up two-step sign-in.
+    complete_login(office, response.json(), "office@dim-office.org", factory)
     office.headers.update(CSRF)
     return office
 
@@ -456,6 +459,36 @@ def test_multi_institution_person_signs_in_where_passwords_are_allowed(
     assert wrong.status_code == 403
     with dim_sso() as db:
         assert len(_refusals(db)) == 1
+
+
+def test_two_step_sign_in_opens_the_institution_the_password_step_chose(
+    dim_sso: sessionmaker[Session],
+) -> None:
+    # Admin at Northfield (two-step required), student at DIM (older
+    # membership, institution account only for dim.edu): finishing the
+    # second step must open Northfield, never DIM.
+    with dim_sso() as db:
+        aarav = db.scalar(select(User).where(User.email == "aarav@dim.edu"))
+        assert aarav is not None
+        db.add(
+            Membership(
+                institution_id=_institution_id(db, "nbs"),
+                user_id=aarav.id,
+                role_code="institution_admin",
+            )
+        )
+        db.commit()
+    _policy(dim_sso, True)
+    client, response = _login("aarav@dim.edu")
+    assert response.status_code == 200, response.text
+    assert response.json()["next"] == "mfa_enrol"
+    complete_login(client, response.json(), "aarav@dim.edu", dim_sso)
+    assert client.get("/api/v1/auth/me").json()["institution"]["slug"] == "nbs"
+    # And again with the app set up: the code step opens Northfield too.
+    client, response = _login("aarav@dim.edu")
+    assert response.json()["next"] == "mfa_code"
+    complete_login(client, response.json(), "aarav@dim.edu", dim_sso)
+    assert client.get("/api/v1/auth/me").json()["institution"]["slug"] == "nbs"
 
 
 def test_one_institutions_policy_never_affects_another(

@@ -42,8 +42,8 @@ server validation; it never grants access.
 OIDC is proposed using Authorization Code + PKCE, exact registered redirect
 URIs, state/nonce validation, issuer/audience/signature checks, and
 `(issuer, subject)` external-identity mapping. Local password login, browser
-session/token placement, refresh rotation, OIDC provider/broker, MFA, and
-provisioning remain unresolved in
+session/token placement, refresh rotation, OIDC provider/broker, MFA beyond
+TOTP for password sign-in, and provisioning remain unresolved in
 [Security architecture](../security/security-architecture.md).
 
 ## Permission enforcement
@@ -163,6 +163,29 @@ Adding a submission another request added at the same moment returns 409.
 | `POST /api/v1/auth/oidc/discover`        | none       | Body `{email}`. Says whether an enabled provider covers the email's domain (`{available, provider, display_name}`). Says nothing about accounts.                                                                    |
 | `GET /api/v1/auth/oidc/{provider}/start` | none       | Optional `login_hint`. Records state, nonce and PKCE verifier, sets a short-lived browser-binding cookie, and redirects (303) to the provider.                                                                      |
 | `GET /api/v1/auth/oidc/callback`         | none       | Provider redirect target. Checks state and browser binding, swaps the code (with PKCE), checks the ID token, links or finds the rostered account and opens a session. Redirects to `#/` or to `#/login?sso=<code>`. |
+
+### Built: two-step sign-in (TOTP)
+
+`POST /api/v1/auth/login` now answers `{"ok": true}` with a session, or,
+after a correct password that is not enough, `{"ok": false, "next":
+"mfa_code"}` or `{"ok": false, "next": "mfa_enrol"}` with no session and a
+short-lived `alita_mfa` challenge cookie (path `/api/v1/auth`). Every `POST`
+below needs the `x-alita-csrf: 1` header.
+
+| Method and path                         | Who                                 | Purpose                                                                                                                                                                                      |
+| --------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/v1/auth/mfa/verify`          | `mfa_code` challenge                | Body `{code}` or `{recovery_code}`. Opens the session. 401 for a wrong code or an expired, used or exhausted challenge; 429 when the login throttle applies.                                 |
+| `POST /api/v1/auth/mfa/enrol/start`     | session, or `mfa_enrol` challenge   | Starts (or restarts) an unconfirmed factor: `{secret, otpauth_uri, account, issuer}`, `no-store`. 409 if one is already on, or the person has no password (signs in with their institution). |
+| `POST /api/v1/auth/mfa/enrol/confirm`   | session, or `mfa_enrol` challenge   | Body `{code}`. Turns the factor on and returns `{recovery_codes, signed_in}` once; with a challenge it also opens the session.                                                               |
+| `GET /api/v1/auth/mfa`                  | session                             | `{enabled, pending, moving, required, password_sign_in, recovery_codes_left}`. `moving` is true while an unconfirmed new phone waits (at most 15 minutes).                                   |
+| `POST /api/v1/auth/mfa/recovery-codes`  | session with a factor               | Body `{code}` (current code). Replaces all recovery codes; returns the new ten once.                                                                                                         |
+| `POST /api/v1/auth/mfa/replace`         | session with a factor               | Body `{code}` or `{recovery_code}`. Starts moving to a new phone (same answer as `enrol/start`). The old factor and recovery codes stay in force and required until `replace/confirm`.       |
+| `POST /api/v1/auth/mfa/replace/confirm` | session with a factor               | Body `{code}` from the new app. Swaps the new secret in, returns `{recovery_codes, signed_in: false}` once (new set). 400 wrong code; 409 nothing pending or the 15 minutes passed.          |
+| `POST /api/v1/auth/mfa/replace/cancel`  | session                             | Drops an unconfirmed new phone; the current app is unchanged.                                                                                                                                |
+| `POST /api/v1/auth/mfa/disable`         | session with a factor, not required | Body `{code}`. Removes the factor and recovery codes. 403 for people who must use two-step sign-in.                                                                                          |
+
+`GET /api/v1/auth/me` also returns `two_step: {enabled, required,
+password_sign_in}`. Institution sign-in (OIDC) never asks for a code.
 
 ### Built: background viva processing (`JOB_MODE=queue`)
 

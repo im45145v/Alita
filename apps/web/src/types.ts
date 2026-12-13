@@ -6,6 +6,7 @@ export interface Me {
   roles: string[];
   role_labels: string[];
   permissions: string[];
+  two_step?: { enabled: boolean; required: boolean; password_sign_in: boolean };
 }
 
 export interface Course {
