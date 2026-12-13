@@ -76,6 +76,10 @@ before the fixes.
   ownership a viva question. The ownership criterion stays low-confidence
   until the viva is done (`tests/test_engine.py::test_ownership_is_low_confidence_until_viva`).
   Answers copied from the report are flagged.
+  The viva asks about every criterion in the assessment's own rubric
+  (custom criteria included), quoting the student's text, so a ghostwritten
+  report has to be defended on each thing the teacher grades
+  (`tests/test_rubric_viva.py`).
 - **Residual:** a well-briefed student can defend work they didn't write.
   No AI-text detector is used, by design, because they are unreliable and
   accusatory.
