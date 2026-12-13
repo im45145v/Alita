@@ -1,7 +1,11 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import VideoViva, { CheckCode, PROCESSING_POLL_MS } from "./VideoViva";
+import VideoViva, {
+  CheckCode,
+  PROCESSING_POLL_MS,
+  RecordingNoticeText,
+} from "./VideoViva";
 
 const interview = {
   id: "i1",
@@ -88,6 +92,40 @@ describe("VideoViva", () => {
     await act(async () => enable?.click());
     expect(container.textContent).toContain("cannot record video here");
     expect(container.textContent).toContain("Type this answer instead");
+  });
+
+  it("shows the server's recording notice at the consent step", async () => {
+    const notice = {
+      id: "days:365",
+      recording_days: 365,
+      what: "Your answers are recorded on video and transcribed to text.",
+      who: "Only you and the faculty who teach this course can watch your recordings.",
+      how_long:
+        "Your recordings are deleted 365 days after your result is released.",
+    };
+    vi.mocked(globalThis.fetch).mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/media/capabilities")) return respond(caps);
+      if (url.endsWith("/interview"))
+        return respond({ ...interview, recording_notice: notice });
+      return respond({ assignment: { id: "a1", title: "Capstone" } });
+    });
+    await act(async () => root.render(<VideoViva submissionId="s1" />));
+    const shown = container.querySelector('[data-testid="recording-notice"]');
+    expect(shown?.textContent).toContain("deleted 365 days after your result");
+    expect(shown?.textContent).toContain("faculty who teach this course");
+    const box = container.querySelector<HTMLInputElement>(".consent input");
+    expect(box?.disabled).toBe(false);
+  });
+
+  it("does not offer consent before the notice has loaded", async () => {
+    await act(async () => root.render(<VideoViva submissionId="s1" />));
+    const box = container.querySelector<HTMLInputElement>(".consent input");
+    expect(box?.disabled).toBe(true);
+    await act(async () =>
+      root.render(<RecordingNoticeText notice={undefined} />),
+    );
+    expect(container.textContent).toContain("Loading the recording notice");
   });
 
   it("shows the spoken check code for the open question", async () => {

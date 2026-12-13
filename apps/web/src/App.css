@@ -1414,6 +1414,11 @@ textarea:disabled {
   width: auto;
   margin-top: 3px;
 }
+.recording-notice {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+  line-height: 1.45;
+}
 .meter {
   width: 180px;
   height: 8px;

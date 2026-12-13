@@ -874,13 +874,25 @@ def record_device_check(
     interview: Interview,
     check: dict[str, Any],
     request_id: str | None,
+    agreed_notice: dict[str, Any] | None = None,
 ) -> None:
+    """Store a device check. On the first consent, also store the recording
+    notice the student agreed to (:func:`alita.retention.agreed_notice`).
+    Later checks never replace it, so a change of retention policy does not
+    rewrite what was agreed."""
     media = dict(interview.media or {})
     entry = {**check, "at": now().isoformat()}
     media["device_checks"] = [*media.get("device_checks", []), entry][-10:]
-    if check.get("consent"):
-        media.setdefault("consented_at", entry["at"])
+    if check.get("consent") and "consented_at" not in media:
+        media["consented_at"] = entry["at"]
+        if agreed_notice is not None:
+            media["agreed_notice"] = agreed_notice
     interview.media = media
+    details: dict[str, Any] = {
+        k: check.get(k) for k in ("camera", "microphone", "consent")
+    }
+    if check.get("consent") and agreed_notice is not None:
+        details["notice"] = agreed_notice["id"]
     audit.record(
         db,
         institution_id=principal.institution_id,
@@ -889,7 +901,7 @@ def record_device_check(
         target_type="interview",
         target_id=interview.id,
         request_id=request_id,
-        details={k: check.get(k) for k in ("camera", "microphone", "consent")},
+        details=details,
     )
 
 

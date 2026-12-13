@@ -16,6 +16,7 @@ import { bytes, formatDate, pct } from "../format";
 import { useApi } from "../hooks";
 import VivaReviewPanel from "../components/VivaReviewPanel";
 import { queuePath, savedQueueSort } from "../reviewSignals";
+import { agreedSummary } from "../retention";
 import type { Evidence, ReviewQueue, SubmissionDetail } from "../types";
 
 type Final = { marks: number; reason: string };
@@ -578,6 +579,10 @@ export default function SubmissionReview({
                         : ""}{" "}
                       · consent recorded{" "}
                       {formatDate(data.interview.media.consented_at ?? "")}
+                      {data.interview.media.agreed_notice &&
+                        ` · agreed to: recordings ${agreedSummary(
+                          data.interview.media.agreed_notice,
+                        )}`}
                     </small>
                   )}
                   <VivaReviewPanel

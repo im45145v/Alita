@@ -15,6 +15,7 @@ import { navigate } from "../router";
 import type {
   Interview,
   MediaCapabilities,
+  RecordingNotice,
   SubmissionDetail,
   Turn,
 } from "../types";
@@ -56,6 +57,26 @@ export function CheckCode({ code }: { code: string | null }) {
   );
 }
 
+/** What is recorded, who can watch it and how long it is kept. The words
+ * come from the server, for the student's own institution. */
+export function RecordingNoticeText({
+  notice,
+}: {
+  notice: RecordingNotice | undefined;
+}) {
+  if (!notice)
+    return <small className="muted">Loading the recording notice…</small>;
+  return (
+    <ul className="recording-notice" data-testid="recording-notice">
+      <li>{notice.what}</li>
+      <li>{notice.who}</li>
+      <li>
+        <strong>{notice.how_long}</strong>
+      </li>
+    </ul>
+  );
+}
+
 export default function VideoViva({ submissionId }: { submissionId: string }) {
   const { data: sub } = useApi<SubmissionDetail>(
     `/submissions/${submissionId}`,
@@ -69,7 +90,10 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
   const [level, setLevel] = useState(0);
   const [micOk, setMicOk] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [consent, setConsent] = useState(false);
+  // The id of the recording notice the student ticked consent for. Consent
+  // only counts for the notice on screen now: a poll or a reload after a
+  // policy change that brings a different notice clears the tick.
+  const [consentFor, setConsentFor] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [voiceOn, setVoiceOn] = useState(true);
   const [voiceLabel, setVoiceLabel] = useState<string | null>(null);
@@ -128,6 +152,8 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
     if (done) stream?.getTracks().forEach((t) => t.stop());
   }, [done, stream]);
 
+  const noticeId = interview?.recording_notice?.id ?? null;
+  const consent = consentFor !== null && consentFor === noticeId;
   const turns = interview?.turns ?? [];
   const last = turns[turns.length - 1];
   const interviewId = interview?.id ?? null;
@@ -271,6 +297,7 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
             microphone: micTrack,
             mic_level_ok: micOk,
             consent,
+            notice_id: consentFor,
             camera_label: v?.label?.slice(0, 200) || null,
             microphone_label: a?.label?.slice(0, 200) || null,
             resolution:
@@ -281,9 +308,24 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
           },
         }),
       );
+      setError(null);
       setPhase("ready");
     } catch (err) {
       setError((err as Error).message);
+      // The institution changed its recording notice since this page
+      // loaded: take the old one off screen (which also disables the
+      // consent box), load the new one and ask for consent again.
+      if (err instanceof ApiError && err.status === 409) {
+        setConsentFor(null);
+        setInterview((cur) => cur && { ...cur, recording_notice: undefined });
+        api<Interview>(`/interviews/${interview.id}`)
+          .then(setInterview)
+          .catch((loadErr: Error) =>
+            setError(
+              `${(err as Error).message} The new notice could not be loaded (${loadErr.message}). Reload the page to try again.`,
+            ),
+          );
+      }
     }
   };
 
@@ -550,18 +592,24 @@ export default function VideoViva({ submissionId }: { submissionId: string }) {
               </li>
               <li className={consent ? "ok" : ""}>
                 <span className="tick">{consent ? "✓" : "4"}</span>
-                <label className="consent">
-                  <input
-                    type="checkbox"
-                    checked={consent}
-                    onChange={(e) => setConsent(e.target.checked)}
-                  />
-                  <span>
-                    I consent to my answers being recorded on video and
-                    transcribed. Recordings are stored by my institution and
-                    visible only to me and my course faculty.
-                  </span>
-                </label>
+                <div>
+                  <strong>Recording notice</strong>
+                  <RecordingNoticeText notice={interview?.recording_notice} />
+                  <label className="consent">
+                    <input
+                      type="checkbox"
+                      checked={consent}
+                      disabled={!noticeId}
+                      onChange={(e) =>
+                        setConsentFor(e.target.checked ? noticeId : null)
+                      }
+                    />
+                    <span>
+                      I have read this notice and consent to my answers being
+                      recorded on video and transcribed.
+                    </span>
+                  </label>
+                </div>
               </li>
             </ol>
             {processingJob && (

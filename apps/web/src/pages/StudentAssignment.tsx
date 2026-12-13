@@ -152,13 +152,23 @@ export default function StudentAssignment({ id }: { id: string }) {
             </Card>
           )}
 
-          {sub?.interview && studentRecordingNote(sub) && (
-            <Card title="Your viva recordings">
-              <p data-testid="recording-retention-note">
-                {studentRecordingNote(sub)}
-              </p>
-            </Card>
-          )}
+          {sub?.interview &&
+            (studentRecordingNote(sub) ||
+              sub.interview.media?.agreed_notice) && (
+              <Card title="Your viva recordings">
+                {studentRecordingNote(sub) && (
+                  <p data-testid="recording-retention-note">
+                    {studentRecordingNote(sub)}
+                  </p>
+                )}
+                {sub.interview.media?.agreed_notice && (
+                  <p className="muted" data-testid="agreed-notice">
+                    When you consented, you were told:{" "}
+                    {sub.interview.media.agreed_notice.how_long}
+                  </p>
+                )}
+              </Card>
+            )}
 
           {s &&
             (s.status === "viva_pending" ||
